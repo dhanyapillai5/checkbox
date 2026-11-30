@@ -7,7 +7,9 @@ Reusable BlueField checks in the `com.canonical.contrib.bluefield` namespace.
 The [`bluefield-image-smoke` plan](checkbox-provider-bluefield/units/test-plan-smoke.yaml)
 selects the jobs below plus stock platform checks. Callers supply independent
 expectations for their device and software configuration; no release profile is
-built into the checks.
+built into the checks. The separate [full-release plan](checkbox-provider-bluefield/units/test-plan-full-release.yaml)
+currently selects the kernel release and local DMA checks; further full-release
+coverage is not yet implemented.
 
 ## Install from source
 
@@ -81,6 +83,7 @@ references, not by copying observed state to construct passing inputs.
 | [`network/deployment-config`](checkbox-provider-bluefield/units/network/jobs.yaml) | `BLUEFIELD_MAAS_NETWORK_CONFIG` | MAAS-requested interface identity/name, admin state, MTU, static addresses and routes |
 | [`cloud-init/completed`](checkbox-provider-bluefield/units/cloud-init/jobs.yaml) | `BLUEFIELD_EXPECTED_DATASOURCE`, `BLUEFIELD_MAAS_NETWORK_CONFIG` | Completed cloud-init, matching datasource and classified diagnostics |
 | [`doca/device-query`](checkbox-provider-bluefield/units/doca/jobs.yaml) | `BLUEFIELD_EXPECTED_PCI` | Required device/common capability queries and representative library resolution |
+| [`doca/dma-local-copy`](checkbox-provider-bluefield/units/doca/dma.yaml) | `BLUEFIELD_DOCA_DMA_PCI` | DOCA DMA local copy on the selected device with explicit byte comparison |
 | [`services/required-state`](checkbox-provider-bluefield/units/services/jobs.yaml) | `BLUEFIELD_REQUIRED_SERVICES` | Loaded units, exact active/substates and `Result=success` |
 | [`services/enablement`](checkbox-provider-bluefield/units/services/enablement.yaml) | `BLUEFIELD_SERVICE_ENABLEMENT` | Exact enabled/disabled states, including SysV-backed units |
 | [`image/absent-files`](checkbox-provider-bluefield/units/image/jobs.yaml) | `BLUEFIELD_ABSENT_FILES` | All specified paths absent, including dangling symlinks |
@@ -110,6 +113,7 @@ Stock jobs use `com.canonical.certification::`:
 | `BLUEFIELD_EXPECTED_CONFLICTS` | Headerless package/exact Conflicts TSV; [example](checkbox-provider-bluefield/data/packages/expected-conflicts.tsv) |
 | `BLUEFIELD_REQUIRED_MODULES` | Whitespace-separated module names as listed in `/proc/modules`, with underscores |
 | `BLUEFIELD_EXPECTED_PCI` | Headerless PCI-address/vendor/device/driver TSV; [example](checkbox-provider-bluefield/data/pci/expected-pci.tsv) |
+| `BLUEFIELD_DOCA_DMA_PCI` | Full lowercase DPU PCI address, such as `0000:03:00.0`, supplied independently for the target DPU |
 | `BLUEFIELD_EXPECTED_INTERFACES` | JSON role list: physical `port`; pcipf `controller`/`pfnum`/`external`; pcisf `controller`/`pfnum`/`sfnum`; [example](checkbox-provider-bluefield/data/interfaces/expected-interfaces.json) |
 | `BLUEFIELD_EXPECTED_MANAGEMENT` | JSON role objects with `driver` and optional `parent_driver`; [example](checkbox-provider-bluefield/data/management/expected-management.json) |
 | `BLUEFIELD_EXPECTED_TMFIFO_ADDRESS` | Required IP address/prefix; no default address |
@@ -150,9 +154,17 @@ Stock jobs use `com.canonical.certification::`:
   fail. Only narrowly classified early MAAS reporting and missing-interface
   rename warnings can be retained after direct final-network verification;
   warnings remain in output. See the [classifier](checkbox-provider-bluefield/bin/bluefield_cloud_init.py).
-- DOCA uses `/opt/mellanox/doca/tools/doca_caps`: device enumeration, per-device
+- The smoke DOCA check uses `/opt/mellanox/doca/tools/doca_caps`: device enumeration, per-device
   common capability JSON and `ldd` resolution of common/argp libraries. Optional
   unsupported capabilities are allowed. No traffic or acceleration test runs.
+- The full-release DMA job builds the installed NVIDIA `dma_local_copy` sample
+  with `cc` and `pkg-config` in a temporary directory. It adds an explicit
+  byte-for-byte comparison to a temporary copy of the sample's main source,
+  then runs a small local copy with a 30-second limit. Unsupported source layouts,
+  missing compiler/SDK/samples, build failures, mismatched data and timeouts fail
+  the job. Original sources and installed packages are unchanged. This is not a
+  throughput test or a host–DPU/peer transfer. The caller must separately verify
+  that the supplied PCI address belongs to the target DPU.
 - Literal settings accept quotes, optional `export` and trailing comments.
   Duplicate assignments, shell expansion, substitutions, semicolons and
   continuations fail. Files are read, never sourced. Matching file contents does
@@ -209,6 +221,21 @@ checkbox-cli launcher ./bluefield-smoke.launcher
 Inspect individual job outcomes and unexpected skips; CLI completion alone does
 not establish a pass. Retain the launcher, input files, source revisions and
 reports. Example references describe formats, not approved device profiles.
+
+## Running full-release checks separately
+
+The [full-release launcher](examples/full-release.launcher) runs on an already
+deployed DPU, including for kernel testing. Replace its expected kernel and PCI
+address with independent inputs, then run:
+
+```bash
+checkbox-cli launcher /absolute/path/to/full-release.launcher
+```
+
+Retain the native reports and confirm both jobs passed. This initial plan is not
+complete release qualification: it contains only the kernel and F02 DMA checks.
+An external controller must run it separately on each target DPU and coordinate
+reboots, host-side checks and qualification. It does not need image build metadata.
 
 ## Development checks
 
