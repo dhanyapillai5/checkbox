@@ -19,6 +19,6 @@ copy of this launcher. Keep the unfiltered launcher for the integrated run.
 
 [`full-release.launcher`](full-release.launcher) selects the independent
 full-release plan. Copy it outside the checkout, supply the expected kernel and
-full PCI address for the DPU, and run it once on each target DPU. Currently it
-selects only the kernel and DMA checks; a passing plan alone is not complete
-full-release qualification.
+full PCI address for each DOCA input, and run it once on each target DPU.
+Currently it selects the kernel, DMA, AES-GCM and DEFLATE decompression checks;
+a passing plan alone is not complete full-release qualification.

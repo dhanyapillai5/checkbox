@@ -5,8 +5,11 @@ id: bluefield-full-release
 name: BlueField full-release checks
 description: |
   Reusable per-DPU full-release checks. This initial plan verifies the expected
-  running kernel and DOCA DMA local copy; it does not yet cover all full-release
-  scenarios. The caller coordinates multiple DPUs, reboots and release decisions.
+  running kernel and DOCA DMA, AES-GCM and DEFLATE decompression; it does not yet
+  cover all full-release scenarios. The caller coordinates multiple DPUs,
+  reboots and release decisions.
 include:
   - bluefield/kernel/running-release
   - bluefield/doca/dma-local-copy
+  - bluefield/doca/aes-gcm-roundtrip
+  - bluefield/doca/deflate-decompress

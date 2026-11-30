@@ -8,8 +8,8 @@ The [`bluefield-image-smoke` plan](checkbox-provider-bluefield/units/test-plan-s
 selects the jobs below plus stock platform checks. Callers supply independent
 expectations for their device and software configuration; no release profile is
 built into the checks. The separate [full-release plan](checkbox-provider-bluefield/units/test-plan-full-release.yaml)
-currently selects the kernel release and local DMA checks; further full-release
-coverage is not yet implemented.
+currently selects the kernel release, local DMA, AES-GCM and DEFLATE
+decompression checks; further full-release coverage is not yet implemented.
 
 ## Install from source
 
@@ -84,6 +84,8 @@ references, not by copying observed state to construct passing inputs.
 | [`cloud-init/completed`](checkbox-provider-bluefield/units/cloud-init/jobs.yaml) | `BLUEFIELD_EXPECTED_DATASOURCE`, `BLUEFIELD_MAAS_NETWORK_CONFIG` | Completed cloud-init, matching datasource and classified diagnostics |
 | [`doca/device-query`](checkbox-provider-bluefield/units/doca/jobs.yaml) | `BLUEFIELD_EXPECTED_PCI` | Required device/common capability queries and representative library resolution |
 | [`doca/dma-local-copy`](checkbox-provider-bluefield/units/doca/dma.yaml) | `BLUEFIELD_DOCA_DMA_PCI` | DOCA DMA local copy on the selected device with explicit byte comparison |
+| [`doca/aes-gcm-roundtrip`](checkbox-provider-bluefield/units/doca/aes-gcm.yaml) | `BLUEFIELD_DOCA_PCI` | DOCA AES-GCM encrypt/decrypt and exact plaintext comparison |
+| [`doca/deflate-decompress`](checkbox-provider-bluefield/units/doca/deflate.yaml) | `BLUEFIELD_DOCA_PCI` | DOCA DEFLATE decompression of a zlib fixture and exact output comparison |
 | [`services/required-state`](checkbox-provider-bluefield/units/services/jobs.yaml) | `BLUEFIELD_REQUIRED_SERVICES` | Loaded units, exact active/substates and `Result=success` |
 | [`services/enablement`](checkbox-provider-bluefield/units/services/enablement.yaml) | `BLUEFIELD_SERVICE_ENABLEMENT` | Exact enabled/disabled states, including SysV-backed units |
 | [`image/absent-files`](checkbox-provider-bluefield/units/image/jobs.yaml) | `BLUEFIELD_ABSENT_FILES` | All specified paths absent, including dangling symlinks |
@@ -114,6 +116,7 @@ Stock jobs use `com.canonical.certification::`:
 | `BLUEFIELD_REQUIRED_MODULES` | Whitespace-separated module names as listed in `/proc/modules`, with underscores |
 | `BLUEFIELD_EXPECTED_PCI` | Headerless PCI-address/vendor/device/driver TSV; [example](checkbox-provider-bluefield/data/pci/expected-pci.tsv) |
 | `BLUEFIELD_DOCA_DMA_PCI` | Full lowercase DPU PCI address, such as `0000:03:00.0`, supplied independently for the target DPU |
+| `BLUEFIELD_DOCA_PCI` | Full lowercase DPU PCI address for the AES-GCM and DEFLATE jobs, supplied independently for the target DPU |
 | `BLUEFIELD_EXPECTED_INTERFACES` | JSON role list: physical `port`; pcipf `controller`/`pfnum`/`external`; pcisf `controller`/`pfnum`/`sfnum`; [example](checkbox-provider-bluefield/data/interfaces/expected-interfaces.json) |
 | `BLUEFIELD_EXPECTED_MANAGEMENT` | JSON role objects with `driver` and optional `parent_driver`; [example](checkbox-provider-bluefield/data/management/expected-management.json) |
 | `BLUEFIELD_EXPECTED_TMFIFO_ADDRESS` | Required IP address/prefix; no default address |
@@ -165,6 +168,14 @@ Stock jobs use `com.canonical.certification::`:
   the job. Original sources and installed packages are unchanged. This is not a
   throughput test or a host–DPU/peer transfer. The caller must separately verify
   that the supplied PCI address belongs to the target DPU.
+- The AES-GCM and DEFLATE jobs build installed NVIDIA samples with `cc` and
+  `pkg-config` in temporary directories, run them on the selected PCI device
+  and compare the output bytes. AES-GCM uses public test data, a test key and
+  IV; DEFLATE input is produced by Python zlib. These jobs test AES encryption
+  and decryption and DEFLATE **decompression**, not hardware compression.
+  Unsupported operations, missing prerequisites, sample failures and byte
+  mismatches fail the selected job; no separate blocked outcome is implemented.
+  Original samples and installed packages are unchanged.
 - Literal settings accept quotes, optional `export` and trailing comments.
   Duplicate assignments, shell expansion, substitutions, semicolons and
   continuations fail. Files are read, never sourced. Matching file contents does
@@ -232,8 +243,8 @@ address with independent inputs, then run:
 checkbox-cli launcher /absolute/path/to/full-release.launcher
 ```
 
-Retain the native reports and confirm both jobs passed. This initial plan is not
-complete release qualification: it contains only the kernel and F02 DMA checks.
+Retain the native reports and confirm all four jobs passed. This initial plan is
+not complete release qualification: it contains the kernel and three DOCA checks.
 An external controller must run it separately on each target DPU and coordinate
 reboots, host-side checks and qualification. It does not need image build metadata.
 
