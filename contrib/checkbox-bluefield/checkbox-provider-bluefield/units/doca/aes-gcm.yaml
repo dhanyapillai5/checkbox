@@ -1,0 +1,14 @@
+# Copyright 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-only
+id: bluefield/doca/aes-gcm-roundtrip
+summary: Verify a DOCA AES-GCM encrypt/decrypt round trip
+description: |
+  Build the installed NVIDIA AES-GCM samples in a temporary directory, encrypt
+  known test data and verify the decrypted bytes. Requires a compiler,
+  pkg-config, DOCA SDK and sample sources. The original sources and installed
+  packages are not modified. Uses a public test key, not production data.
+plugin: shell
+estimated_duration: 270
+environ:
+  - BLUEFIELD_DOCA_PCI
+command: bluefield_doca_aes_gcm.py
