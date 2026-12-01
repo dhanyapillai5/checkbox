@@ -1,0 +1,61 @@
+# Copyright 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-only
+id: bluefield/network/iperf3-tcp-forward
+summary: Verify TCP throughput to the iperf3 server
+plugin: shell
+user: root
+estimated_duration: 60
+imports:
+  - from com.canonical.certification import executable
+requires:
+  - executable.name == 'iperf3'
+  - executable.name == 'ip'
+  - executable.name == 'ethtool'
+environ:
+  - TEST_INTERFACE_IPERF
+  - TEST_TARGET_IPERF
+  - IPERF_RUNTIME
+  - IPERF_TCP_FAIL_THRESHOLD
+command: |
+  : "${TEST_INTERFACE_IPERF:?Supply the test interface}"
+  : "${TEST_TARGET_IPERF:?Supply the server test IP}"
+  : "${IPERF_RUNTIME:?Supply the test duration in seconds}"
+  : "${IPERF_TCP_FAIL_THRESHOLD:?Supply the minimum TCP percentage}"
+  test "$IPERF_RUNTIME" -gt 0 || exit 1
+  test "$IPERF_TCP_FAIL_THRESHOLD" -ge 0 && test "$IPERF_TCP_FAIL_THRESHOLD" -le 100 || exit 1
+  helper="${PLAINBOX_PROVIDER_UNITS:?Missing BlueField units directory}/../../../../providers/base/bin/network.py"
+  if [ ! -x "$helper" ]; then
+    echo 'The BlueField TCP job needs the base network.py from the same Checkbox source checkout' >&2
+    exit 1
+  fi
+  exec "$helper" test -i "$TEST_INTERFACE_IPERF" -t iperf -3 --target "$TEST_TARGET_IPERF" --runtime "$IPERF_RUNTIME" --fail-threshold "$IPERF_TCP_FAIL_THRESHOLD" --num-threads 1 --dont-toggle-ifaces
+---
+id: bluefield/network/iperf3-tcp-reverse
+summary: Verify TCP throughput from the iperf3 server
+plugin: shell
+user: root
+estimated_duration: 60
+imports:
+  - from com.canonical.certification import executable
+requires:
+  - executable.name == 'iperf3'
+  - executable.name == 'ip'
+  - executable.name == 'ethtool'
+environ:
+  - TEST_INTERFACE_IPERF
+  - TEST_TARGET_IPERF
+  - IPERF_RUNTIME
+  - IPERF_TCP_FAIL_THRESHOLD
+command: |
+  : "${TEST_INTERFACE_IPERF:?Supply the test interface}"
+  : "${TEST_TARGET_IPERF:?Supply the server test IP}"
+  : "${IPERF_RUNTIME:?Supply the test duration in seconds}"
+  : "${IPERF_TCP_FAIL_THRESHOLD:?Supply the minimum TCP percentage}"
+  test "$IPERF_RUNTIME" -gt 0 || exit 1
+  test "$IPERF_TCP_FAIL_THRESHOLD" -ge 0 && test "$IPERF_TCP_FAIL_THRESHOLD" -le 100 || exit 1
+  helper="${PLAINBOX_PROVIDER_UNITS:?Missing BlueField units directory}/../../../../providers/base/bin/network.py"
+  if [ ! -x "$helper" ]; then
+    echo 'The BlueField TCP job needs the base network.py from the same Checkbox source checkout' >&2
+    exit 1
+  fi
+  exec "$helper" test -i "$TEST_INTERFACE_IPERF" -t iperf -3 --target "$TEST_TARGET_IPERF" --runtime "$IPERF_RUNTIME" --fail-threshold "$IPERF_TCP_FAIL_THRESHOLD" --num-threads 1 --dont-toggle-ifaces --reverse
