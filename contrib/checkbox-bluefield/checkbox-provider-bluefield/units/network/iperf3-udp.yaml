@@ -1,0 +1,78 @@
+# Copyright 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-only
+id: bluefield/network/iperf3-udp-forward
+summary: Verify UDP packet loss at the iperf3 server
+description: |
+  Send UDP from the selected interface to an existing iperf3 server on port
+  5201. Use the base helper from the same Checkbox source checkout to check
+  receiver loss. Do not toggle other interfaces during setup. The helper can
+  still bring up the selected interface and save and restore routes.
+plugin: shell
+user: root
+estimated_duration: 60
+imports:
+  - from com.canonical.certification import executable
+requires:
+  - executable.name == 'iperf3'
+  - executable.name == 'ip'
+  - executable.name == 'ethtool'
+environ:
+  - TEST_INTERFACE_IPERF
+  - TEST_TARGET_IPERF
+  - IPERF_RUNTIME
+  - IPERF_UDP_BANDWIDTH_MBPS
+  - IPERF_UDP_MAX_LOSS_PERCENT
+command: |
+  : "${TEST_INTERFACE_IPERF:?Supply the test interface}"
+  : "${TEST_TARGET_IPERF:?Supply the server test IP}"
+  : "${IPERF_RUNTIME:?Supply the test duration in seconds}"
+  : "${IPERF_UDP_BANDWIDTH_MBPS:?Supply the UDP offered rate in Mbps}"
+  : "${IPERF_UDP_MAX_LOSS_PERCENT:?Supply the maximum UDP loss percentage}"
+  helper="${PLAINBOX_PROVIDER_UNITS:?Missing BlueField units directory}/../../../../providers/base/bin/network.py"
+  if [ ! -x "$helper" ]; then
+    echo 'The BlueField UDP job needs the base network.py from the same Checkbox source checkout' >&2
+    exit 1
+  fi
+  exec "$helper" test -i "$TEST_INTERFACE_IPERF" -t iperf -3 \
+    --target "$TEST_TARGET_IPERF" --runtime "$IPERF_RUNTIME" \
+    --udp --udp-bandwidth-mbps "$IPERF_UDP_BANDWIDTH_MBPS" \
+    --maximum-loss-percent "$IPERF_UDP_MAX_LOSS_PERCENT" \
+    --num-threads 1 --dont-toggle-ifaces
+---
+id: bluefield/network/iperf3-udp-reverse
+summary: Verify UDP packet loss at the iperf3 client
+description: |
+  Start a reverse UDP test against an existing iperf3 server on port 5201.
+  The server sends traffic and the base helper checks loss at the client.
+  Use the same Checkbox source checkout and preserve other interfaces.
+plugin: shell
+user: root
+estimated_duration: 60
+imports:
+  - from com.canonical.certification import executable
+requires:
+  - executable.name == 'iperf3'
+  - executable.name == 'ip'
+  - executable.name == 'ethtool'
+environ:
+  - TEST_INTERFACE_IPERF
+  - TEST_TARGET_IPERF
+  - IPERF_RUNTIME
+  - IPERF_UDP_BANDWIDTH_MBPS
+  - IPERF_UDP_MAX_LOSS_PERCENT
+command: |
+  : "${TEST_INTERFACE_IPERF:?Supply the test interface}"
+  : "${TEST_TARGET_IPERF:?Supply the server test IP}"
+  : "${IPERF_RUNTIME:?Supply the test duration in seconds}"
+  : "${IPERF_UDP_BANDWIDTH_MBPS:?Supply the UDP offered rate in Mbps}"
+  : "${IPERF_UDP_MAX_LOSS_PERCENT:?Supply the maximum UDP loss percentage}"
+  helper="${PLAINBOX_PROVIDER_UNITS:?Missing BlueField units directory}/../../../../providers/base/bin/network.py"
+  if [ ! -x "$helper" ]; then
+    echo 'The BlueField UDP job needs the base network.py from the same Checkbox source checkout' >&2
+    exit 1
+  fi
+  exec "$helper" test -i "$TEST_INTERFACE_IPERF" -t iperf -3 \
+    --target "$TEST_TARGET_IPERF" --runtime "$IPERF_RUNTIME" \
+    --udp --udp-bandwidth-mbps "$IPERF_UDP_BANDWIDTH_MBPS" \
+    --maximum-loss-percent "$IPERF_UDP_MAX_LOSS_PERCENT" \
+    --num-threads 1 --dont-toggle-ifaces --reverse
