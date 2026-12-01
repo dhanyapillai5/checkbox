@@ -1,0 +1,16 @@
+# Copyright 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-only
+unit: test plan
+id: bluefield-iperf3-client
+name: BlueField iperf3 client checks
+description: |
+  Run forward and reverse TCP and UDP checks against an existing iperf3 server.
+  Supply the test interface, server address, duration, and limits.
+  The caller manages the server and prepares the test network.
+include:
+  - bluefield/network/iperf3-tcp-forward
+  - bluefield/network/iperf3-tcp-reverse
+  - bluefield/network/iperf3-udp-forward
+  - bluefield/network/iperf3-udp-reverse
+bootstrap_include:
+  - com.canonical.certification::executable
