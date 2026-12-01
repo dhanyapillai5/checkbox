@@ -56,10 +56,16 @@ SIOCGIFNETMASK = 0x891B
 logger = logging.getLogger(__name__)
 
 
+def finite_float(value):
+    """Parse a finite numeric test limit."""
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError("Test limit must be finite")
+    return result
+
+
 class IPerfPerformanceTest:
-    """Measures performance of interface using iperf client
-    and target. Calculated speed is measured against theoretical
-    throughput of selected interface"""
+    """Compare TCP throughput with link speed, or check UDP receiver loss."""
 
     def __init__(
         self,
@@ -70,14 +76,14 @@ class IPerfPerformanceTest:
         iperf3: str,
         num_threads: int,
         reverse: bool,
-        # the following are never used anywhere
-        # so their types are basically guesswork
         protocol: "t.Literal['tcp', 'udp']" = "tcp",
         data_size: int = 1,
         run_time: "int | None" = None,
         scan_timeout: int = 3600,
         iface_timeout: int = 120,
         interface_speed_override: str = "",
+        udp_bandwidth_mbps: "float | None" = None,
+        maximum_loss_percent: "float | None" = None,
     ):
         self.iface = Interface(interface)
         self.interface = interface
@@ -92,6 +98,8 @@ class IPerfPerformanceTest:
         self.scan_timeout = scan_timeout
         self.iface_timeout = iface_timeout
         self.reverse = reverse
+        self.udp_bandwidth_mbps = udp_bandwidth_mbps
+        self.maximum_loss_percent = maximum_loss_percent
 
         # If INTERFACE_SPEED_OVERRIDE specifies a value for this interface,
         # use it instead of the speed reported by ethtool/mii-tool.
@@ -126,8 +134,23 @@ class IPerfPerformanceTest:
                 shlex.split(cmd),
                 stderr=subprocess.STDOUT,
                 universal_newlines=True,
+                timeout=(
+                    self.udp_client_timeout()
+                    if self.protocol == "udp"
+                    else None
+                ),
             )
+        except subprocess.TimeoutExpired:
+            if self.protocol != "udp":
+                raise
+            logger.error("UDP client timed out before completing")
+            return 124
         except CalledProcessError as iperf_exception:
+            if self.protocol == "udp":
+                # UDP requires a completed receiver report from every worker.
+                # Do not accept partial output from a timed-out client.
+                logger.error("UDP client failed: %s", iperf_exception.output)
+                return iperf_exception.returncode
             if iperf_exception.returncode != 124:
                 # timeout command will return 124 if iperf timed out, so any
                 # other return value means something did fail
@@ -158,6 +181,15 @@ class IPerfPerformanceTest:
                 iperf_return = iperf_exception.output
         with self._results_lock:
             self._results.append(iperf_return)
+
+    def udp_client_timeout(self):
+        """Allow the selected transfer plus a 30-second completion margin."""
+        if self.run_time is not None:
+            return self.run_time + 30
+        # iperf's byte-count G suffix is binary; bandwidth M is decimal.
+        bits = int(self.data_size) * 8 * 1024**3
+        worker_bps = self.udp_bandwidth_mbps * 1_000_000 / self.num_threads
+        return math.ceil(bits / worker_bps) + 30
 
     def summarize_speeds(self):
         """Search self.results[], computing the throughput for each thread
@@ -198,8 +230,12 @@ class IPerfPerformanceTest:
         n = 0
         for thread_results in self._results:
             # "CPU Utilization" line present only in iperf3 output
+            role = (
+                "(?:sender|receiver)" if self.protocol == "udp" else "sender"
+            )
             new_cpu = re.findall(
-                r"CPU Utilization.*local/sender\s([\w\.]+)", thread_results
+                r"CPU Utilization.*local/" + role + r"\s([\w\.]+)",
+                thread_results,
             )
             if new_cpu:
                 float_cpu = float(new_cpu[0])
@@ -209,6 +245,39 @@ class IPerfPerformanceTest:
             if n > 0:
                 avg_cpu = sum_cpu / n
         return avg_cpu
+
+    def verify_udp_loss(self):
+        """Check receiver counters and loss for every requested worker."""
+        if len(self._results) != self.num_threads:
+            logger.error("Missing UDP results from one or more workers")
+            return False
+        for result in self._results:
+            logger.debug(result)
+            summaries = re.findall(
+                r"\s(\d+)\s*/\s*(\d+)\s+\(\d+(?:\.\d+)?%\)\s+receiver\s*$",
+                result,
+                re.MULTILINE,
+            )
+            if len(summaries) != 1:
+                logger.error("Missing or ambiguous UDP receiver summary")
+                return False
+            lost, total = map(int, summaries[0])
+            if total <= 0 or lost >= total:
+                logger.error("UDP receiver reports no received data")
+                return False
+            # Derive loss from counters: the printed percentage is rounded.
+            loss = 100 * lost / total
+            logger.info(
+                "UDP receiver loss: %s/%s packets (%.6f%%); maximum: %s%%",
+                lost,
+                total,
+                loss,
+                self.maximum_loss_percent,
+            )
+            if loss > self.maximum_loss_percent:
+                logger.error("UDP receiver loss exceeds the configured limit")
+                return False
+        return True
 
     def find_numa(self, device: str):
         """
@@ -285,7 +354,7 @@ class IPerfPerformanceTest:
 
     def run(self):
         # if max_speed is 0, assume it's wifi and move on
-        if self.expected_max_speed == 0:
+        if self.protocol != "udp" and self.expected_max_speed == 0:
             logger.warning(
                 "No max speed detected, assuming Wireless device "
                 + "and continuing with test."
@@ -326,7 +395,11 @@ class IPerfPerformanceTest:
         # NOTE: DO NOT use self.expected_max_speed here!
         # NOTE: thread_bit_rate must be computed with
         # NOTE: the real max speed reported by the kernel
-        thread_bit_rate = int(self.iface.max_speed / threads) + 1000
+        if self.protocol == "udp":
+            executable += " --udp"
+            thread_bit_rate = self.udp_bandwidth_mbps / threads
+        else:
+            thread_bit_rate = int(self.iface.max_speed / threads) + 1000
         logger.debug(f"thread_bit_rate is {thread_bit_rate}")
 
         # If we set run_time, use that instead to build the command.
@@ -348,14 +421,20 @@ class IPerfPerformanceTest:
             # time without timeout to catch devices that slow down, and also
             # not prematurely end iperf on low-bandwidth devices.
             timeout = 1080 * int(self.data_size)
-            cmd = "timeout -k 1 {} {} -b {}M -c {} -n {}G -i 1 -f m -P {}".format(  # noqa: E501
-                timeout,
+            # UDP is bounded directly by its rate-aware subprocess timeout.
+            prefix = (
+                "" if self.protocol == "udp" else f"timeout -k 1 {timeout} "
+            )
+            cmd = "{}{} -b {}M -c {} -n {}G -i 1 -f m -P {}".format(
+                prefix,
                 executable,
                 thread_bit_rate,
                 self.target,
                 self.data_size,
                 iperf_threads,
             )
+            if self.protocol == "udp" and self.reverse:
+                cmd += " -R"
 
         # Handle threading -- start Python threads (even if just one is
         # used), then use join() to wait for them all to complete....
@@ -376,6 +455,17 @@ class IPerfPerformanceTest:
             t[thread_num].start()
         for thread_num in range(python_threads):
             t[thread_num].join()
+
+        if self.protocol == "udp":
+            if not self.verify_udp_loss():
+                return 30
+            cpu_load = self.summarize_cpu()
+            logger.info("Average CPU utilization: %.1f%%", cpu_load)
+            if cpu_load > self.cpu_load_fail_threshold:
+                logger.error("CPU load exceeds the configured limit")
+                return 30
+            logger.debug("Passed UDP benchmark against %s", self.target)
+            return
 
         throughput = self.summarize_speeds()
         if self._max_speed_override is not None:
@@ -729,9 +819,12 @@ def run_test(args: Namespace, test_target: str):
             args.iperf3,
             args.num_threads,
             args.reverse,
+            protocol="udp" if getattr(args, "udp", False) else "tcp",
             interface_speed_override=os.environ.get(
                 "INTERFACE_SPEED_OVERRIDE", ""
             ),
+            udp_bandwidth_mbps=getattr(args, "udp_bandwidth_mbps", None),
+            maximum_loss_percent=getattr(args, "maximum_loss_percent", None),
         )
         if args.datasize:
             iperf_benchmark.data_size = args.datasize
@@ -739,14 +832,18 @@ def run_test(args: Namespace, test_target: str):
             iperf_benchmark.run_time = args.runtime
         run_num = 0
         if iperf_benchmark.num_threads == -1:
-            # Below is a really crude initial guesstimate based on our
-            # initial testing. This number is optimized (to some extent)
-            # by calling optimize_num_threads() below....
-            iperf_benchmark.num_threads = math.ceil(
-                iperf_benchmark.iface.link_speed / 10000
-            )
-            if iperf_benchmark.num_threads > 2:
-                iperf_benchmark.optimize_num_threads()
+            if getattr(args, "udp", False):
+                # The offered rate is explicit; no link-speed optimization.
+                iperf_benchmark.num_threads = 1
+            else:
+                # Below is a really crude initial guesstimate based on our
+                # initial testing. This number is optimized (to some extent)
+                # by calling optimize_num_threads() below....
+                iperf_benchmark.num_threads = math.ceil(
+                    iperf_benchmark.iface.link_speed / 10000
+                )
+                if iperf_benchmark.num_threads > 2:
+                    iperf_benchmark.optimize_num_threads()
         while not error_number and run_num < args.num_runs:
             run_num += 1
             logger.info(" Test Run Number %s ".center(60, "-"), run_num)
@@ -1177,6 +1274,15 @@ option like so:
 
 network.py test -i eth0 -t iperf -3 --target 192.168.0.1
 
+For UDP, supply an aggregate offered rate and maximum receiver packet loss:
+Use --udp --udp-bandwidth-mbps RATE --maximum-loss-percent LOSS with -3.
+UDP checks receiver loss instead of the TCP link-speed percentage.
+It defaults to one worker; explicit workers divide the offered rate equally and
+use server ports 5201 upward. Normal and --reverse modes are supported.
+Select --runtime SECONDS or --datasize GB (positive integer GB per worker).
+UDP defaults to 60 seconds when neither is supplied. Byte-mode timeout uses
+the requested amount/rate, with a 30-second completion margin.
+
 Configuration
 =============
 
@@ -1239,10 +1345,34 @@ TEST_TARGET_IPERF = iperf-server.example.com
         ),
     )
     test_parser.add_argument("--target", type=str)
+    test_parser.add_argument(
+        "--udp",
+        action="store_true",
+        help=(
+            "Run iperf3 UDP with explicit bandwidth and receiver-loss limits. "
+            "The TCP --fail-threshold percentage is not applied. "
+            "Requires --iperf3; defaults to one worker."
+        ),
+    )
+    test_parser.add_argument(
+        "--udp-bandwidth-mbps",
+        type=finite_float,
+        help=(
+            "Positive aggregate UDP offered rate in Mbits/sec; requires --udp."
+        ),
+    )
+    test_parser.add_argument(
+        "--maximum-loss-percent",
+        type=finite_float,
+        help=(
+            "Maximum UDP receiver packet loss (0..100) for each worker; "
+            "requires --udp. Missing/failed receiver results fail the test."
+        ),
+    )
     action.add_argument(
         "--datasize",
         type=str,
-        default="1",
+        default=None,
         help=(
             "CANNOT BE USED WITH --runtime. Amount of data to send.  For "
             "iperf tests this will direct iperf to send DATASIZE GB of "
@@ -1252,7 +1382,7 @@ TEST_TARGET_IPERF = iperf-server.example.com
     action.add_argument(
         "--runtime",
         type=int,
-        default=60,
+        default=None,
         help=(
             "CANNOT BE USED WITH --datasize. Send data for *runtime* "
             "seconds.  For iperf tests, this will send data for the amount "
@@ -1289,7 +1419,7 @@ TEST_TARGET_IPERF = iperf-server.example.com
         type=int,
         default=40,
         help=(
-            "IPERF Test ONLY. Set the failure threshold (Percent of maximum "
+            "TCP IPERF Test ONLY. Set the threshold (Percent of maximum "
             "theoretical bandwidth) as a number like 80.  (Default is "
             "%(default)s)"
         ),
@@ -1328,7 +1458,7 @@ TEST_TARGET_IPERF = iperf-server.example.com
         default=-1,
         help=(
             "Number of threads to use in the test. "
-            "(Default is computed based on network speed.)"
+            "(Default: one for UDP; computed from network speed for TCP.)"
         ),
     )
     test_parser.add_argument(
@@ -1379,6 +1509,43 @@ TEST_TARGET_IPERF = iperf-server.example.com
     info_parser.set_defaults(func=interface_info)
 
     args = parser.parse_args()
+    if hasattr(args, "runtime"):
+        if not args.udp:
+            # Preserve existing TCP defaults, including byte-mode behaviour.
+            if args.runtime is None:
+                args.runtime = 60
+            if args.datasize is None:
+                args.datasize = "1"
+        elif args.runtime is None and args.datasize is None:
+            args.runtime = 60
+    if getattr(args, "udp", False):
+        if args.test_type != "iperf" or not args.iperf3:
+            parser.error("--udp requires --test_type iperf and --iperf3")
+        if args.udp_bandwidth_mbps is None or args.udp_bandwidth_mbps <= 0:
+            parser.error("--udp requires positive --udp-bandwidth-mbps")
+        if args.maximum_loss_percent is None or not (
+            0 <= args.maximum_loss_percent <= 100
+        ):
+            parser.error("--udp requires --maximum-loss-percent in 0..100")
+        if args.num_threads != -1 and args.num_threads < 1:
+            parser.error("UDP --num-threads must be positive")
+        if args.datasize is not None:
+            try:
+                size = int(args.datasize)
+                if size <= 0:
+                    raise ValueError
+            except ValueError:
+                parser.error("UDP --datasize must be a positive integer GB")
+            args.datasize = str(size)
+        if (
+            args.runtime is not None and args.runtime <= 0
+        ) or args.num_runs <= 0:
+            parser.error("UDP --runtime and --num_runs must be positive")
+    elif any(
+        getattr(args, name, None) is not None
+        for name in ("udp_bandwidth_mbps", "maximum_loss_percent")
+    ):
+        parser.error("UDP bandwidth/loss options require --udp")
     if (
         args.func.__name__ is interface_test
         and not args.cpu_load_fail_threshold != 100
