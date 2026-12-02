@@ -1,0 +1,17 @@
+# Copyright 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-only
+id: bluefield/network/runtime-round-trip
+summary: Verify temporary bond and VLAN setup and restoration
+plugin: shell
+user: root
+estimated_duration: 120
+imports:
+  - from com.canonical.certification import executable
+requires:
+  - executable.name == 'ip'
+environ:
+  - BLUEFIELD_RUNTIME_CONFIG
+command: |
+  : "${BLUEFIELD_RUNTIME_CONFIG:?Supply the per-DPU runtime configuration JSON}"
+  : "${PLAINBOX_SESSION_SHARE:?Missing session evidence directory}"
+  exec python3 "${PLAINBOX_PROVIDER_UNITS:?Missing provider units}/../bin/bluefield_network_check.py" --config "$BLUEFIELD_RUNTIME_CONFIG" --state "$PLAINBOX_SESSION_SHARE/bluefield-runtime-state.json"
