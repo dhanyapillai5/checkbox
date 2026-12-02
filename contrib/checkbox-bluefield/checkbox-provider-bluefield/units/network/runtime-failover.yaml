@@ -1,0 +1,25 @@
+# Copyright 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-only
+id: bluefield/network/runtime-failover
+summary: Verify active-backup traffic recovery after a member goes down
+description: |
+  Requires controller-prepared runtime networking on both DPUs.
+  Keep IPv4 echo traffic running, disable the active member and require recovery
+  through the backup within the supplied limit. Restore the member afterward.
+plugin: shell
+user: root
+estimated_duration: 90
+imports:
+  - from com.canonical.certification import executable
+requires:
+  - executable.name == 'ip'
+  - executable.name == 'ping'
+environ:
+  - BLUEFIELD_RUNTIME_STATE
+  - BLUEFIELD_RUNTIME_PEER_IP
+  - BLUEFIELD_FAILOVER_SECONDS
+command: |
+  : "${BLUEFIELD_RUNTIME_STATE:?Supply the runtime state path}"
+  : "${BLUEFIELD_RUNTIME_PEER_IP:?Supply the peer runtime IPv4}"
+  : "${BLUEFIELD_FAILOVER_SECONDS:?Supply the maximum recovery seconds}"
+  exec python3 "${PLAINBOX_PROVIDER_UNITS:?Missing provider units}/../bin/bluefield_network_failover.py" --state "$BLUEFIELD_RUNTIME_STATE" --target "$BLUEFIELD_RUNTIME_PEER_IP" --maximum-seconds "$BLUEFIELD_FAILOVER_SECONDS"
