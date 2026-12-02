@@ -40,12 +40,12 @@ def run(
         runtime.save(state_path, value)
 
     try:
-        setup(state, config["token"], persist)
+        setup(state, persist)
         if state["status"] != "ready":
             raise ValueError("Runtime setup did not produce ready evidence")
     finally:
         if "runtime" in state:
-            restore(state, config["token"], persist)
+            restore(state, persist)
     if state.get("restored") is not True or state["status"] != "restored":
         raise ValueError("Missing successful restoration evidence")
     print("PASS: temporary bond/VLAN configuration and restoration verified")

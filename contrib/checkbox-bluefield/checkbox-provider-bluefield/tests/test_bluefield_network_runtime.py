@@ -106,7 +106,6 @@ class RuntimeTests(unittest.TestCase):
     def setup(self):
         runtime.setup(
             self.state,
-            self.config["token"],
             self.persist,
             self.net,
             self.query,
@@ -116,7 +115,6 @@ class RuntimeTests(unittest.TestCase):
     def restore(self):
         runtime.restore(
             self.state,
-            self.config["token"],
             self.persist,
             self.net,
             self.query,
@@ -171,20 +169,10 @@ class RuntimeTests(unittest.TestCase):
             self.setup()
         self.assertEqual(self.calls, 0)
 
-    def test_run_or_boot_mismatch_cannot_authorise_changes(self):
+    def test_boot_mismatch_cannot_authorise_changes(self):
         self.state["boot_id"] = "other-boot"
         with self.assertRaisesRegex(ValueError, "identity changed"):
             self.setup()
-        self.state = copy.deepcopy(self.original)
-        with self.assertRaisesRegex(ValueError, "identity changed"):
-            runtime.setup(
-                self.state,
-                "other-token",
-                self.persist,
-                self.net,
-                self.query,
-                self.mutate,
-            )
         self.assertEqual(self.calls, 0)
 
     def test_missing_or_recreated_interface_index_blocks_cleanup(self):

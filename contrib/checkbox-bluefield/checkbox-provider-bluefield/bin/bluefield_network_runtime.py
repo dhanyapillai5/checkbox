@@ -112,17 +112,16 @@ def comparable(state):
     }
 
 
-def identity(state, token, net):
+def identity(state, net):
     config = trial.validate(state["config"])
     if (
         state["schema_version"] != 1
-        or config["token"] != token
         or state["boot_id"]
         != Path("/proc/sys/kernel/random/boot_id").read_text().strip()
         or state["kernel"] != os.uname().release
         or config["hostname"] != socket.gethostname().split(".", 1)[0]
     ):
-        raise ValueError("Run, boot, kernel or hostname identity changed")
+        raise ValueError("Boot, kernel or hostname identity changed")
     drivers = trial.discover_interfaces(net)
     for member in config["members"]:
         name = member["name"]
@@ -221,13 +220,12 @@ def owned_links(state, query):
 
 def restore(
     state,
-    token,
     persist,
     net=Path("/sys/class/net"),
     query=trial.collect,
     mutate=change,
 ):
-    config = identity(state, token, net)
+    config = identity(state, net)
     if state["status"] not in (
         "setting-up",
         "ready",
@@ -279,13 +277,12 @@ def restore(
 
 def setup(
     state,
-    token,
     persist,
     net=Path("/sys/class/net"),
     query=trial.collect,
     mutate=change,
 ):
-    config = identity(state, token, net)
+    config = identity(state, net)
     if state["status"] != "captured" or "runtime" in state:
         raise ValueError("Setup requires an unused captured state")
     current = trial.capture(config, net, query)
@@ -431,7 +428,7 @@ def setup(
         state["status"] = "setup-failed"
         state["setup_error"] = str(error)
         persist(state)
-        restore(state, token, persist, net, query, mutate)
+        restore(state, persist, net, query, mutate)
         raise
 
 
@@ -439,7 +436,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("setup", "restore"))
     parser.add_argument("--state", type=Path, required=True)
-    parser.add_argument("--token", required=True)
     args = parser.parse_args()
     try:
         if os.geteuid() != 0:
@@ -457,7 +453,7 @@ def main():
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
             state = json.loads(args.state.read_text())
             action = setup if args.action == "setup" else restore
-            action(state, args.token, lambda s: save(args.state, s))
+            action(state, lambda s: save(args.state, s))
         print("PASS: runtime network " + state["status"])
         return 0
     except (

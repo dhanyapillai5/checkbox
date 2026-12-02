@@ -33,12 +33,12 @@ class NetworkCheckTests(unittest.TestCase):
 
     query = capture_tests.NetworkTrialTests.query
 
-    def ready(self, state, token, persist):
+    def ready(self, state, persist):
         state["runtime"] = {}
         state["status"] = "ready"
         persist(state)
 
-    def restored(self, state, token, persist):
+    def restored(self, state, persist):
         state["status"] = "restored"
         state["restored"] = True
         persist(state)
@@ -60,8 +60,8 @@ class NetworkCheckTests(unittest.TestCase):
         self.assertEqual(self.state_path.stat().st_mode & 0o777, 0o600)
 
     def test_setup_failure_still_restores_and_remains_failed(self):
-        def fail(state, token, persist):
-            self.ready(state, token, persist)
+        def fail(state, persist):
+            self.ready(state, persist)
             raise ValueError("setup failed")
 
         self.setup.side_effect = fail
