@@ -1,0 +1,12 @@
+# Copyright 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-only
+unit: test plan
+id: bluefield-runtime-network
+name: BlueField runtime network configuration check
+description: |
+  Capture state, create a temporary active-backup bond/VLAN and restore it.
+  Supply per-DPU settings and independent management. No traffic or failover.
+include:
+  - bluefield/network/runtime-round-trip
+bootstrap_include:
+  - com.canonical.certification::executable

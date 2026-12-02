@@ -1,0 +1,19 @@
+[launcher]
+launcher_version = 1
+app_id = com.canonical.contrib.bluefield:runtime-network
+app_version = 0.1.0
+stock_reports = text, submission_files, submission_json
+session_title = BlueField runtime network configuration
+
+[test plan]
+unit = com.canonical.contrib.bluefield::bluefield-runtime-network
+forced = yes
+
+[test selection]
+forced = yes
+
+[ui]
+type = silent
+
+[environment]
+BLUEFIELD_RUNTIME_CONFIG = REPLACE_WITH_ABSOLUTE_CONFIG_JSON_PATH

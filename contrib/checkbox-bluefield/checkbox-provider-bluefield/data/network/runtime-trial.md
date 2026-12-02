@@ -38,6 +38,18 @@ Example settings (replace with values for the test device and network):
 
 ## Setup
 
+For a Checkbox configuration-only check, set `BLUEFIELD_RUNTIME_CONFIG` in
+[`runtime-network.launcher`](../../../examples/runtime-network.launcher) to
+the absolute JSON path and run the launcher. The job performs capture, setup
+and restoration together; it attempts cleanup even if setup fails. State is
+retained as `bluefield-runtime-state.json` in the Checkbox session share.
+An existing state file blocks reruns; inspect it before retrying.
+
+```bash
+checkbox-cli launcher /path/to/runtime-network.launcher
+```
+
+For controller-managed setup and later restoration, use the helpers directly.
 Capture the original state, then apply the temporary configuration:
 
 ```bash
