@@ -67,6 +67,14 @@ probes without fragmentation or loss. Prepare both DPUs first and supply
 The job checks runtime ownership and the test route;
 the controller remains responsible for restoration.
 
+For timed bond failover, use
+[`runtime-failover.launcher`](../../../examples/runtime-failover.launcher) with
+the same state/peer inputs and `BLUEFIELD_FAILOVER_SECONDS` (0.1–30 seconds).
+Recovery means three consecutive replies through the backup, measured from
+dispatching active-member down; probes run every 100 ms. The job restores that
+member and checks full-MTU delivery again. The controller must still restore
+the complete network. This tests DPU admin-down failover, not switch/cable loss.
+
 ## Cleanup
 
 Remove the temporary bond/VLAN and restore the captured member settings:

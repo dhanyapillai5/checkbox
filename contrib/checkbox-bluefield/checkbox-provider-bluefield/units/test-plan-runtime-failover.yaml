@@ -1,0 +1,12 @@
+# Copyright 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-only
+unit: test plan
+id: bluefield-runtime-failover
+name: BlueField runtime bond failover check
+description: |
+  Measure traffic recovery after disabling the active member of a prepared bond.
+  The controller prepares both DPUs and restores the complete network afterward.
+include:
+  - bluefield/network/runtime-failover
+bootstrap_include:
+  - com.canonical.certification::executable

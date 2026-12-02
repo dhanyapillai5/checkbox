@@ -1,0 +1,21 @@
+[launcher]
+launcher_version = 1
+app_id = com.canonical.contrib.bluefield:runtime-failover
+app_version = 0.1.0
+stock_reports = text, submission_files, submission_json
+session_title = BlueField runtime bond failover
+
+[test plan]
+unit = com.canonical.contrib.bluefield::bluefield-runtime-failover
+forced = yes
+
+[test selection]
+forced = yes
+
+[ui]
+type = silent
+
+[environment]
+BLUEFIELD_RUNTIME_STATE = REPLACE_WITH_ABSOLUTE_RUNTIME_STATE_PATH
+BLUEFIELD_RUNTIME_PEER_IP = REPLACE_WITH_PEER_RUNTIME_IPV4
+BLUEFIELD_FAILOVER_SECONDS = REPLACE_WITH_MAXIMUM_RECOVERY_SECONDS
