@@ -1,0 +1,22 @@
+# Copyright 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-only
+id: bluefield/network/runtime-mtu
+summary: Verify full-MTU IPv4 delivery over the runtime VLAN and bond
+description: |
+  Requires controller-prepared runtime networking on both DPUs.
+  Send five full-MTU IPv4 probes with fragmentation disabled; require no loss.
+plugin: shell
+user: root
+estimated_duration: 20
+imports:
+  - from com.canonical.certification import executable
+requires:
+  - executable.name == 'ip'
+  - executable.name == 'ping'
+environ:
+  - BLUEFIELD_RUNTIME_STATE
+  - BLUEFIELD_RUNTIME_PEER_IP
+command: |
+  : "${BLUEFIELD_RUNTIME_STATE:?Supply the captured runtime state path}"
+  : "${BLUEFIELD_RUNTIME_PEER_IP:?Supply the peer runtime IPv4}"
+  exec python3 "${PLAINBOX_PROVIDER_UNITS:?Missing provider units}/../bin/bluefield_network_mtu.py" --state "$BLUEFIELD_RUNTIME_STATE" --target "$BLUEFIELD_RUNTIME_PEER_IP"
