@@ -165,7 +165,11 @@ def owned_links(state, query):
             for name in (bond, vlan, *members)
             if name in links
         }
-        if row.get("link_index") in parents and row["ifname"] != vlan:
+        if (
+            row.get("link_index") is not None
+            and row.get("link_index") in parents
+            and row["ifname"] != vlan
+        ):
             raise ValueError("Foreign upper interface on trial links")
     for name, kind in ((bond, "bond"), (vlan, "vlan")):
         row = links.get(name)
@@ -173,14 +177,10 @@ def owned_links(state, query):
             continue
         info = row.get("linkinfo", {})
         if (
-            row.get("ifalias") != "checkbox-bluefield:" + config["token"]
-            or info.get("info_kind") != kind
+            info.get("info_kind") != kind
             or name not in journal["created"]
             or row.get("master")
-            or (
-                name in journal["indices"]
-                and row["ifindex"] != journal["indices"][name]
-            )
+            or row["ifindex"] != journal["indices"].get(name)
         ):
             raise ValueError("Temporary interface ownership changed: " + name)
         if kind == "vlan" and (
@@ -308,18 +308,31 @@ def setup(
     state["status"] = "setting-up"
     state["restored"] = False
     persist(state)
+
+    def create(name, kind, *args):
+        state["runtime"]["created"].append(name)
+        persist(state)
+        try:
+            mutate(*args)
+        finally:
+            rows = query("-d", "-j", "link", "show")
+            matches = [row for row in rows if row["ifname"] == name]
+            if (
+                len(matches) == 1
+                and matches[0].get("linkinfo", {}).get("info_kind") == kind
+            ):
+                state["runtime"]["indices"][name] = matches[0]["ifindex"]
+                persist(state)
+
     try:
         bond, vlan = config["bond_interface"], config["vlan_interface"]
-        alias = "checkbox-bluefield:" + token
-        state["runtime"]["created"].append(bond)
-        persist(state)
-        mutate(
+        create(
+            bond,
+            "bond",
             "link",
             "add",
             "name",
             bond,
-            "alias",
-            alias,
             "type",
             "bond",
             "mode",
@@ -327,9 +340,7 @@ def setup(
             "miimon",
             "100",
         )
-        links = owned_links(state, query)
-        state["runtime"]["indices"][bond] = links[bond]["ifindex"]
-        persist(state)
+        owned_links(state, query)
         mutate("link", "set", "dev", bond, "addrgenmode", "none")
         mutate(
             "link",
@@ -364,25 +375,21 @@ def setup(
         )
         mutate("link", "set", "dev", bond, "mtu", str(config["mtu"]))
         mutate("link", "set", "dev", bond, "up")
-        state["runtime"]["created"].append(vlan)
-        persist(state)
-        mutate(
+        create(
+            vlan,
+            "vlan",
             "link",
             "add",
             "link",
             bond,
             "name",
             vlan,
-            "alias",
-            alias,
             "type",
             "vlan",
             "id",
             str(config["vlan_id"]),
         )
-        links = owned_links(state, query)
-        state["runtime"]["indices"][vlan] = links[vlan]["ifindex"]
-        persist(state)
+        owned_links(state, query)
         mutate("link", "set", "dev", vlan, "addrgenmode", "none")
         mutate("link", "set", "dev", vlan, "mtu", str(config["mtu"]))
         mutate("address", "add", config["address"], "dev", vlan)

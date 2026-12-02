@@ -59,7 +59,6 @@ class RuntimeTests(unittest.TestCase):
                 "mtu": 1500,
                 "flags": [],
                 "address": "02:00:00:00:00:01",
-                "ifalias": args[args.index("alias") + 1],
                 "linkinfo": {"info_kind": kind, "info_data": {}},
             }
             if kind == "bond":
@@ -188,7 +187,7 @@ class RuntimeTests(unittest.TestCase):
             )
         self.assertEqual(self.calls, 0)
 
-    def test_foreign_alias_or_recreated_interface_blocks_cleanup(self):
+    def test_missing_or_recreated_interface_index_blocks_cleanup(self):
         self.setup()
         bond = next(
             r
@@ -196,7 +195,7 @@ class RuntimeTests(unittest.TestCase):
             if r["ifname"] == self.config["bond_interface"]
         )
         original = copy.deepcopy(bond)
-        for changes in ({"ifalias": "another-run"}, {"ifindex": 99}):
+        for changes in ({"ifindex": None}, {"ifindex": 99}):
             bond.update(original | changes)
             calls = self.calls
             with self.subTest(changes=changes), self.assertRaisesRegex(
@@ -216,6 +215,15 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(
             self.addresses[0]["addr_info"][0]["local"], "10.241.0.4"
         )
+
+    def test_unrecorded_created_interface_is_not_adopted_for_cleanup(self):
+        self.setup()
+        self.state["runtime"]["indices"].pop(self.config["bond_interface"])
+        calls = self.calls
+        with self.assertRaisesRegex(ValueError, "ownership changed"):
+            self.restore()
+        self.assertEqual(self.calls, calls)
+        self.assertFalse(self.state["restored"])
 
     def test_interrupted_cleanup_can_be_retried(self):
         self.setup()
