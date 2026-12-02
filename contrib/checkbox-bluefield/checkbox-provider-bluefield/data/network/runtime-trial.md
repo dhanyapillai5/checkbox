@@ -1,10 +1,11 @@
-# Runtime network trial: original-state capture
+# Runtime network trial: capture, setup and restoration
 
-`bin/bluefield_network_trial.py` currently validates supplied per-device settings
-and captures the original network state. It does not create a bond or VLAN yet.
-The same inputs can come from an image-release or kernel-regression controller.
+Capture the original network state, then create and restore a temporary
+active-backup bond/VLAN using the supplied MTU and IPv4 settings.
 
-Example settings (illustrative, not lab defaults):
+## Configuration
+
+Example settings (replace with values for the test device and network):
 
 ```json
 {
@@ -24,19 +25,42 @@ Example settings (illustrative, not lab defaults):
 }
 ```
 
-`management_peer_ip` is the controller's address reachable through independent
-management, not the DPU's own address. Capture requires a route to that peer via
-driver-discovered OOB or tmfifo, physical mlx5 members with matching MAC/PCI,
-no existing master/upper interfaces, unused temporary names and a test subnet
-separate from existing IPv4 interface subnets. The caller supplies a unique run
-UUID and a new state path in a trusted directory.
+## Prerequisites
+
+- Confirm switch VLAN allowance and a route to `management_peer_ip` (the
+  controller's address) through independent OOB or tmfifo management.
+- Use unused physical mlx5 members with matching MAC/PCI, no addresses and
+  IPv6 already disabled (`disable_ipv6=1`). Temporary names must be unused;
+  the test subnet must not overlap existing interface subnets.
+- Run as root. Use a unique run UUID and a new state path in a trusted directory.
+  Capture creates a private state file; setup/restore require the same host,
+  boot and token.
+
+## Setup
+
+Capture the original state, then apply the temporary configuration:
 
 ```bash
 python3 bin/bluefield_network_trial.py --config /path/to/config.json --state /path/to/new-state.json
 ```
 
-The state file is created exclusively with mode 0600. It retains the settings,
-boot/kernel identity, links, addresses, IPv4/IPv6 routes and policy rules. Failed
-capture cannot authorise later setup. Runtime setup/verification/restoration,
-traffic, failover and selectable Checkbox jobs remain subsequent slices. Capture
-alone is not an F03 or kernel-regression test pass.
+```bash
+python3 bin/bluefield_network_runtime.py setup --state /path/to/new-state.json --token 12345678-1234-1234-1234-123456789abc
+```
+
+`ready` confirms configuration only; it does not test traffic or failover.
+
+## Cleanup
+
+Remove the temporary bond/VLAN and restore the captured member settings:
+
+```bash
+python3 bin/bluefield_network_runtime.py restore --state /path/to/new-state.json --token 12345678-1234-1234-1234-123456789abc
+```
+
+Restore compares network configuration with the capture and records
+`restored: true` on success.
+
+Setup errors attempt restoration and return failure. After interruption, run
+restore explicitly with the same state file; failed restoration can be retried.
+Inspect the retained status and errors if ownership or configuration has changed.
