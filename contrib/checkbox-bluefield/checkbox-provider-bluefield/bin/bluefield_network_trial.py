@@ -13,7 +13,6 @@ import re
 import socket
 import subprocess
 import sys
-import uuid
 
 from bluefield_management import discover_interfaces
 
@@ -21,7 +20,6 @@ from bluefield_management import discover_interfaces
 def validate(config):
     fields = {
         "hostname",
-        "token",
         "members",
         "primary",
         "bond_interface",
@@ -39,11 +37,6 @@ def validate(config):
         r"[A-Za-z0-9][A-Za-z0-9-]*", config["hostname"]
     ):
         raise ValueError("Invalid expected hostname")
-    if (
-        not isinstance(config["token"], str)
-        or str(uuid.UUID(config["token"])) != config["token"]
-    ):
-        raise ValueError("Supply a canonical run UUID")
     members = config["members"]
     if not isinstance(members, list) or len(members) != 2:
         raise ValueError("Supply exactly two physical bond members")

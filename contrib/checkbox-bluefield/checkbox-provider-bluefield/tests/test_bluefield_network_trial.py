@@ -22,7 +22,6 @@ class NetworkTrialTests(unittest.TestCase):
         self.net.mkdir()
         self.config = {
             "hostname": "sandbird",
-            "token": "12345678-1234-1234-1234-123456789abc",
             "members": [
                 {
                     "name": "p0",
@@ -189,7 +188,6 @@ class NetworkTrialTests(unittest.TestCase):
             {"bond_interface": "p0"},
             {"address": "198.51.100.0/30"},
             {"address": "10.241.0.1/24"},
-            {"token": "invalid"},
         ):
             self.config = original | change
             with self.subTest(change=change), self.assertRaises(ValueError):
