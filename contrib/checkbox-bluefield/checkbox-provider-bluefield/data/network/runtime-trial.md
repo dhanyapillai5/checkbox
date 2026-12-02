@@ -10,7 +10,6 @@ Example settings (replace with values for the test device and network):
 ```json
 {
   "hostname": "sandbird",
-  "token": "12345678-1234-1234-1234-123456789abc",
   "members": [
     {"name": "p0", "mac": "02:00:00:00:00:01", "pci": "0000:03:00.0"},
     {"name": "p1", "mac": "02:00:00:00:00:02", "pci": "0000:03:00.1"}
@@ -32,9 +31,8 @@ Example settings (replace with values for the test device and network):
 - Use unused physical mlx5 members with matching MAC/PCI, no addresses and
   IPv6 already disabled (`disable_ipv6=1`). Temporary names must be unused;
   the test subnet must not overlap existing interface subnets.
-- Run as root. Use a unique run UUID and a new state path in a trusted directory.
-  Capture creates a private state file; setup/restore require the same host,
-  boot and token.
+- Run as root with a new state path in a trusted directory. Capture creates a
+  private state file; setup/restore require the same host and boot.
 
 ## Setup
 
@@ -57,17 +55,24 @@ python3 bin/bluefield_network_trial.py --config /path/to/config.json --state /pa
 ```
 
 ```bash
-python3 bin/bluefield_network_runtime.py setup --state /path/to/new-state.json --token 12345678-1234-1234-1234-123456789abc
+python3 bin/bluefield_network_runtime.py setup --state /path/to/new-state.json
 ```
 
 `ready` confirms configuration only; it does not test traffic or failover.
+
+The separate `bluefield/network/runtime-mtu` job checks five full-MTU IPv4
+probes without fragmentation or loss. Prepare both DPUs first and supply
+`BLUEFIELD_RUNTIME_STATE` and `BLUEFIELD_RUNTIME_PEER_IP` in
+[`runtime-mtu.launcher`](../../../examples/runtime-mtu.launcher).
+The job checks runtime ownership and the test route;
+the controller remains responsible for restoration.
 
 ## Cleanup
 
 Remove the temporary bond/VLAN and restore the captured member settings:
 
 ```bash
-python3 bin/bluefield_network_runtime.py restore --state /path/to/new-state.json --token 12345678-1234-1234-1234-123456789abc
+python3 bin/bluefield_network_runtime.py restore --state /path/to/new-state.json
 ```
 
 Restore compares network configuration with the capture and records
@@ -76,3 +81,5 @@ Restore compares network configuration with the capture and records
 Setup errors attempt restoration and return failure. After interruption, run
 restore explicitly with the same state file; failed restoration can be retried.
 Inspect the retained status and errors if ownership or configuration has changed.
+Cleanup uses interface indices recorded in the state. If creation is interrupted
+before its index is saved, inspect that interface manually before cleanup.
