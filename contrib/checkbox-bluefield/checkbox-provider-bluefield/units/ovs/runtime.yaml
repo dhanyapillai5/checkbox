@@ -1,0 +1,22 @@
+# Copyright 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-only
+id: bluefield/ovs/physical-round-trip
+summary: Verify temporary OVS bridge and physical DOCA port restoration
+description: |
+  Capture original state, attach an unused physical port as type=doca, verify
+  initialization and restore the original configuration. Require explicit
+  datapath/global policy and independent management. Does not send traffic.
+plugin: shell
+user: root
+estimated_duration: 120
+imports:
+  - from com.canonical.certification import executable
+requires:
+  - executable.name == 'ip'
+  - executable.name == 'ovs-vsctl'
+environ:
+  - BLUEFIELD_OVS_RUNTIME_CONFIG
+command: |
+  : "${BLUEFIELD_OVS_RUNTIME_CONFIG:?Supply the per-DPU OVS configuration JSON}"
+  : "${PLAINBOX_SESSION_SHARE:?Missing session evidence directory}"
+  exec python3 "${PLAINBOX_PROVIDER_UNITS:?Missing provider units}/../bin/bluefield_ovs_check.py" --config "$BLUEFIELD_OVS_RUNTIME_CONFIG" --state "$PLAINBOX_SESSION_SHARE/bluefield-ovs-state.json"
