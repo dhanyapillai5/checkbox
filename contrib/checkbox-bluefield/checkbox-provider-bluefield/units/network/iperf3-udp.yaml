@@ -22,6 +22,7 @@ environ:
   - IPERF_RUNTIME
   - IPERF_UDP_BANDWIDTH_MBPS
   - IPERF_UDP_MAX_LOSS_PERCENT
+  - BLUEFIELD_IPERF_OFFLOAD_CONFIG
 command: |
   : "${TEST_INTERFACE_IPERF:?Supply the test interface}"
   : "${TEST_TARGET_IPERF:?Supply the server test IP}"
@@ -33,11 +34,15 @@ command: |
     echo 'The BlueField UDP job needs the base network.py from the same Checkbox source checkout' >&2
     exit 1
   fi
-  exec "$helper" test -i "$TEST_INTERFACE_IPERF" -t iperf -3 \
+  set -- "$helper" test -i "$TEST_INTERFACE_IPERF" -t iperf -3 \
     --target "$TEST_TARGET_IPERF" --runtime "$IPERF_RUNTIME" \
     --udp --udp-bandwidth-mbps "$IPERF_UDP_BANDWIDTH_MBPS" \
     --maximum-loss-percent "$IPERF_UDP_MAX_LOSS_PERCENT" \
     --num-threads 1 --dont-toggle-ifaces
+  if [ -n "${BLUEFIELD_IPERF_OFFLOAD_CONFIG:-}" ]; then
+    exec python3 "$PLAINBOX_PROVIDER_UNITS/../bin/bluefield_iperf_offload.py" udp-forward -- "$@"
+  fi
+  exec "$@"
 ---
 id: bluefield/network/iperf3-udp-reverse
 summary: Verify UDP packet loss at the iperf3 client
@@ -60,6 +65,7 @@ environ:
   - IPERF_RUNTIME
   - IPERF_UDP_BANDWIDTH_MBPS
   - IPERF_UDP_MAX_LOSS_PERCENT
+  - BLUEFIELD_IPERF_OFFLOAD_CONFIG
 command: |
   : "${TEST_INTERFACE_IPERF:?Supply the test interface}"
   : "${TEST_TARGET_IPERF:?Supply the server test IP}"
@@ -71,8 +77,12 @@ command: |
     echo 'The BlueField UDP job needs the base network.py from the same Checkbox source checkout' >&2
     exit 1
   fi
-  exec "$helper" test -i "$TEST_INTERFACE_IPERF" -t iperf -3 \
+  set -- "$helper" test -i "$TEST_INTERFACE_IPERF" -t iperf -3 \
     --target "$TEST_TARGET_IPERF" --runtime "$IPERF_RUNTIME" \
     --udp --udp-bandwidth-mbps "$IPERF_UDP_BANDWIDTH_MBPS" \
     --maximum-loss-percent "$IPERF_UDP_MAX_LOSS_PERCENT" \
     --num-threads 1 --dont-toggle-ifaces --reverse
+  if [ -n "${BLUEFIELD_IPERF_OFFLOAD_CONFIG:-}" ]; then
+    exec python3 "$PLAINBOX_PROVIDER_UNITS/../bin/bluefield_iperf_offload.py" udp-reverse -- "$@"
+  fi
+  exec "$@"

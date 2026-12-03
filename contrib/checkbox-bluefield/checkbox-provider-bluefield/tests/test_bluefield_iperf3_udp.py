@@ -84,6 +84,8 @@ class Iperf3UdpJobTests(unittest.TestCase):
             for name in self.jobs[f"bluefield/network/iperf3-udp-{direction}"][
                 "environ"
             ]:
+                if name == "BLUEFIELD_IPERF_OFFLOAD_CONFIG":
+                    continue  # Offload evidence is opt-in.
                 with self.subTest(direction=direction, name=name):
                     result = self.invoke(direction, **{name: ""})
                     self.assertNotEqual(result.returncode, 0)

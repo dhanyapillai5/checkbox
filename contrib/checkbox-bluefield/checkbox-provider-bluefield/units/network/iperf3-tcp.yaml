@@ -17,6 +17,7 @@ environ:
   - TEST_TARGET_IPERF
   - IPERF_RUNTIME
   - IPERF_TCP_FAIL_THRESHOLD
+  - BLUEFIELD_IPERF_OFFLOAD_CONFIG
 command: |
   : "${TEST_INTERFACE_IPERF:?Supply the test interface}"
   : "${TEST_TARGET_IPERF:?Supply the server test IP}"
@@ -29,7 +30,11 @@ command: |
     echo 'The BlueField TCP job needs the base network.py from the same Checkbox source checkout' >&2
     exit 1
   fi
-  exec "$helper" test -i "$TEST_INTERFACE_IPERF" -t iperf -3 --target "$TEST_TARGET_IPERF" --runtime "$IPERF_RUNTIME" --fail-threshold "$IPERF_TCP_FAIL_THRESHOLD" --num-threads 1 --dont-toggle-ifaces
+  set -- "$helper" test -i "$TEST_INTERFACE_IPERF" -t iperf -3 --target "$TEST_TARGET_IPERF" --runtime "$IPERF_RUNTIME" --fail-threshold "$IPERF_TCP_FAIL_THRESHOLD" --num-threads 1 --dont-toggle-ifaces
+  if [ -n "${BLUEFIELD_IPERF_OFFLOAD_CONFIG:-}" ]; then
+    exec python3 "$PLAINBOX_PROVIDER_UNITS/../bin/bluefield_iperf_offload.py" tcp-forward -- "$@"
+  fi
+  exec "$@"
 ---
 id: bluefield/network/iperf3-tcp-reverse
 summary: Verify TCP throughput from the iperf3 server
@@ -48,6 +53,7 @@ environ:
   - TEST_TARGET_IPERF
   - IPERF_RUNTIME
   - IPERF_TCP_FAIL_THRESHOLD
+  - BLUEFIELD_IPERF_OFFLOAD_CONFIG
 command: |
   : "${TEST_INTERFACE_IPERF:?Supply the test interface}"
   : "${TEST_TARGET_IPERF:?Supply the server test IP}"
@@ -60,4 +66,8 @@ command: |
     echo 'The BlueField TCP job needs the base network.py from the same Checkbox source checkout' >&2
     exit 1
   fi
-  exec "$helper" test -i "$TEST_INTERFACE_IPERF" -t iperf -3 --target "$TEST_TARGET_IPERF" --runtime "$IPERF_RUNTIME" --fail-threshold "$IPERF_TCP_FAIL_THRESHOLD" --num-threads 1 --dont-toggle-ifaces --reverse
+  set -- "$helper" test -i "$TEST_INTERFACE_IPERF" -t iperf -3 --target "$TEST_TARGET_IPERF" --runtime "$IPERF_RUNTIME" --fail-threshold "$IPERF_TCP_FAIL_THRESHOLD" --num-threads 1 --dont-toggle-ifaces --reverse
+  if [ -n "${BLUEFIELD_IPERF_OFFLOAD_CONFIG:-}" ]; then
+    exec python3 "$PLAINBOX_PROVIDER_UNITS/../bin/bluefield_iperf_offload.py" tcp-reverse -- "$@"
+  fi
+  exec "$@"
