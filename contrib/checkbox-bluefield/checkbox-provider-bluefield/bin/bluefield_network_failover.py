@@ -174,7 +174,9 @@ def failover(
         "status": "passed",
         "boot_id": state["boot_id"],
         "interface": (
-            config["vlan_interface"] if backend is None else config["bridge"]
+            runtime.trial.interface(config)
+            if backend is None
+            else config["bridge"]
         ),
         "target": target,
         "faulted_member": original,

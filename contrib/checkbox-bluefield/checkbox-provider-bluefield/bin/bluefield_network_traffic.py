@@ -22,7 +22,7 @@ class Traffic:
                     "-n",
                     "-O",
                     "-I",
-                    config["vlan_interface"],
+                    config.get("vlan_interface") or config["bond_interface"],
                     "-i",
                     "0.1",
                     "-W",
