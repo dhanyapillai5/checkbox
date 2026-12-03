@@ -1,0 +1,18 @@
+# Copyright 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-only
+id: bluefield/ovs/ubuntu-coexistence
+summary: Verify Ubuntu and DOCA Open vSwitch coexistence with a Netplan bridge
+description: |
+  Run only on a disposable deployed image. Install Ubuntu openvswitch-switch
+  after checking the proposed transaction and verify the existing packages,
+  OVS configuration and running daemon. Apply a temporary Netplan OVS bridge
+  on a reviewed test link, verify tagged connectivity and restore networking.
+  The package additions are retained; release or redeploy the DUT after use.
+plugin: shell
+user: root
+estimated_duration: 480
+environ:
+  - BLUEFIELD_NETPLAN_OVS_CONFIG
+command: |
+  : "${BLUEFIELD_NETPLAN_OVS_CONFIG:?Supply the reviewed test link configuration}"
+  exec python3 "${PLAINBOX_PROVIDER_UNITS:?Missing provider units}/../bin/bluefield_netplan_ovs.py" "$BLUEFIELD_NETPLAN_OVS_CONFIG"
