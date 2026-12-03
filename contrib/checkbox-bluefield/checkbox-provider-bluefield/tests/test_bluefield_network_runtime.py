@@ -136,6 +136,32 @@ class RuntimeTests(unittest.TestCase):
         self.restore()
         self.assertTrue(self.state["restored"])
 
+    def untagged(self):
+        self.config.pop("vlan_id")
+        self.config.pop("vlan_interface")
+        self.state = copy.deepcopy(
+            runtime.trial.capture(self.config, self.net, self.query)
+        )
+        self.original = copy.deepcopy(self.state)
+
+    def test_untagged_bond_owns_address_and_restores_without_vlan(self):
+        self.untagged()
+        self.setup()
+        bond = self.config["bond_interface"]
+        self.assertEqual(self.state["runtime"]["created"], [bond])
+        self.assertTrue(
+            next(r for r in self.addresses if r["ifname"] == bond)["addr_info"]
+        )
+        self.restore()
+        self.assertEqual(
+            runtime.comparable(self.state["restoration"]),
+            runtime.comparable(self.original),
+        )
+
+    def test_untagged_ambiguous_setup_mutations_restore_original_state(self):
+        self.untagged()
+        self.test_each_ambiguous_setup_mutation_is_undone()
+
     def test_each_ambiguous_setup_mutation_is_undone(self):
         # Each command takes effect, then times out with an unknown outcome.
         links, addresses = copy.deepcopy(self.links), copy.deepcopy(

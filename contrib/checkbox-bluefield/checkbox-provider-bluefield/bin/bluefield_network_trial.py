@@ -2,7 +2,11 @@
 # Copyright 2026 Canonical Ltd.
 # SPDX-License-Identifier: GPL-3.0-only
 
-"""Validate per-DPU runtime network inputs and capture original state."""
+"""Validate runtime bond inputs and capture original state.
+
+Include vlan_id and vlan_interface together for a tagged trial. Omit both
+for an untagged bond; its test address is assigned directly to the bond.
+"""
 
 import argparse
 import ipaddress
@@ -29,6 +33,8 @@ def validate(config):
         "address",
         "management_peer_ip",
     }
+    if isinstance(config, dict) and "vlan_id" not in config:
+        fields -= {"vlan_id", "vlan_interface"}
     if not isinstance(config, dict) or set(config) != fields:
         raise ValueError(
             "Supply exactly the runtime network configuration fields"
@@ -61,17 +67,18 @@ def validate(config):
         pcis.add(member["pci"])
     if len(macs) != 2 or len(pcis) != 2 or config["primary"] not in names:
         raise ValueError("Require distinct members and a selected primary")
-    names += [config["bond_interface"], config["vlan_interface"]]
-    if (
-        any(
-            not isinstance(name, str)
-            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}", name)
-            for name in names
-        )
-        or len(set(names)) != 4
-    ):
-        raise ValueError("Require four distinct valid interface names")
+    names += [config["bond_interface"]]
+    if "vlan_id" in config:
+        names.append(config["vlan_interface"])
+    if any(
+        not isinstance(name, str)
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}", name)
+        for name in names
+    ) or len(set(names)) != len(names):
+        raise ValueError("Require distinct valid interface names")
     for key, lower, upper in (("vlan_id", 1, 4094), ("mtu", 1280, 9216)):
+        if key == "vlan_id" and key not in config:
+            continue
         if type(config[key]) is not int or not lower <= config[key] <= upper:
             raise ValueError("Invalid " + key)
     if not isinstance(config["address"], str) or "/" not in config["address"]:
@@ -95,6 +102,11 @@ def validate(config):
     ):
         raise ValueError("Test address is unusable or overlaps management")
     return config
+
+
+def interface(config):
+    """Return the L3 device for a tagged or untagged bond trial."""
+    return config.get("vlan_interface") or config["bond_interface"]
 
 
 def collect(*args):
@@ -143,7 +155,7 @@ def capture(config, net=Path("/sys/class/net"), query=collect):
             "Management route is not independent of the test members"
         )
     members = {row["name"] for row in config["members"]}
-    temporary = {config["bond_interface"], config["vlan_interface"]}
+    temporary = {config["bond_interface"], interface(config)}
     if (members | temporary) & management or temporary & {
         row.get("ifname") for row in links
     }:

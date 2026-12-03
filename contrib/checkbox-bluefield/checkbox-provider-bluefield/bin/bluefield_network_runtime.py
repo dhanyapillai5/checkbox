@@ -142,7 +142,7 @@ def owned_links(state, query):
     if len(links) != len(rows):
         raise ValueError("Ambiguous interface observation")
     bond = config["bond_interface"]
-    vlan = config["vlan_interface"]
+    vlan = trial.interface(config)
     journal = state["runtime"]
     expected = ipaddress.IPv4Interface(config["address"])
     for row in query("-j", "address", "show"):
@@ -170,7 +170,10 @@ def owned_links(state, query):
             and row["ifname"] != vlan
         ):
             raise ValueError("Foreign upper interface on trial links")
-    for name, kind in ((bond, "bond"), (vlan, "vlan")):
+    temporary = [(bond, "bond")]
+    if "vlan_id" in config:
+        temporary.append((vlan, "vlan"))
+    for name, kind in temporary:
         row = links.get(name)
         if row is None:
             continue
@@ -240,7 +243,9 @@ def restore(
     persist(state)
     try:
         links = owned_links(state, query)
-        for name in (config["vlan_interface"], config["bond_interface"]):
+        for name in dict.fromkeys(
+            (trial.interface(config), config["bond_interface"])
+        ):
             if name in links:
                 owned_links(state, query)
                 mutate("link", "delete", "dev", name)
@@ -322,7 +327,7 @@ def setup(
                 persist(state)
 
     try:
-        bond, vlan = config["bond_interface"], config["vlan_interface"]
+        bond, vlan = config["bond_interface"], trial.interface(config)
         create(
             bond,
             "bond",
@@ -372,20 +377,21 @@ def setup(
         )
         mutate("link", "set", "dev", bond, "mtu", str(config["mtu"]))
         mutate("link", "set", "dev", bond, "up")
-        create(
-            vlan,
-            "vlan",
-            "link",
-            "add",
-            "link",
-            bond,
-            "name",
-            vlan,
-            "type",
-            "vlan",
-            "id",
-            str(config["vlan_id"]),
-        )
+        if "vlan_id" in config:
+            create(
+                vlan,
+                "vlan",
+                "link",
+                "add",
+                "link",
+                bond,
+                "name",
+                vlan,
+                "type",
+                "vlan",
+                "id",
+                str(config["vlan_id"]),
+            )
         owned_links(state, query)
         mutate("link", "set", "dev", vlan, "addrgenmode", "none")
         mutate("link", "set", "dev", vlan, "mtu", str(config["mtu"]))
