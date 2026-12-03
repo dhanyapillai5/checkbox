@@ -1,0 +1,12 @@
+# Copyright 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-only
+unit: test plan
+id: bluefield-runtime-ovs
+name: BlueField physical DOCA port OVS configuration check
+description: |
+  Verify temporary physical DOCA port attachment and restoration.
+  Supply per-DPU settings and independent management. No traffic or failover.
+include:
+  - bluefield/ovs/physical-round-trip
+bootstrap_include:
+  - com.canonical.certification::executable
