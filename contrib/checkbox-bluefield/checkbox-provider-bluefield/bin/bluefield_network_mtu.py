@@ -42,7 +42,8 @@ def probe(
             "Require a distinct usable peer in the runtime subnet"
         )
     links = runtime.owned_links(state, query)
-    names = [config["bond_interface"], config["vlan_interface"]]
+    interface = runtime.trial.interface(config)
+    names = [config["bond_interface"], interface]
     names += [member["name"] for member in config["members"]]
     for name in names:
         row = links.get(name, {})
@@ -54,7 +55,7 @@ def probe(
     route = query("-j", "-4", "route", "get", str(peer))
     expected = {
         "dst": str(peer),
-        "dev": config["vlan_interface"],
+        "dev": interface,
         "prefsrc": str(address.ip),
     }
     if (
@@ -73,7 +74,7 @@ def probe(
             "-4",
             "-n",
             "-I",
-            config["vlan_interface"],
+            interface,
             "-M",
             "do",
             "-s",
@@ -112,7 +113,7 @@ def probe(
     return {
         "status": "passed",
         "boot_id": state["boot_id"],
-        "interface": config["vlan_interface"],
+        "interface": interface,
         "target": str(peer),
         "mtu": config["mtu"],
         "payload_bytes": payload,

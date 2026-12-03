@@ -82,6 +82,17 @@ class MtuTests(unittest.TestCase):
                 self.probe()
         self.execute.assert_not_called()
 
+    def test_untagged_probe_uses_bond_and_rejects_vlan_route(self):
+        self.config.pop("vlan_interface")
+        with self.assertRaisesRegex(ValueError, "route"):
+            self.probe()
+        self.execute.assert_not_called()
+        self.route[0]["dev"] = "bf-bond"
+        result = self.probe()
+        self.assertEqual(result["interface"], "bf-bond")
+        args = self.execute.call_args.args[0]
+        self.assertEqual(args[args.index("-I") + 1], "bf-bond")
+
     def test_unusable_or_other_subnet_peer_is_rejected(self):
         for peer in (
             "198.51.100.1",
