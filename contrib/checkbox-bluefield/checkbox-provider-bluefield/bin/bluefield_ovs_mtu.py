@@ -7,11 +7,16 @@
 The caller holds the saved-state lock for the duration of the probe.
 """
 
+import argparse
+import fcntl
 import ipaddress
+import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
+import sys
 
 import bluefield_network_trial as trial
 import bluefield_ovs_endpoint as endpoint
@@ -110,3 +115,49 @@ def probe(
         "stdout": result.stdout,
         "stderr": result.stderr,
     }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--state", type=Path, required=True)
+    args = parser.parse_args(argv)
+    try:
+        if os.geteuid() != 0:
+            raise ValueError("OVS traffic probe requires root")
+        lock_fd = os.open(
+            str(args.state) + ".lock",
+            os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW,
+            0o600,
+        )
+        with os.fdopen(lock_fd, "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fd = os.open(
+                args.state, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            )
+            with os.fdopen(fd) as stream:
+                metadata = os.fstat(stream.fileno())
+                if (
+                    not stat.S_ISREG(metadata.st_mode)
+                    or metadata.st_uid != 0
+                    or metadata.st_mode & 0o077
+                ):
+                    raise ValueError(
+                        "Require a private root-owned regular state file"
+                    )
+                state = json.load(stream)
+            result = probe(state)
+        print("OVS MTU evidence: " + json.dumps(result, sort_keys=True))
+        return 0
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        subprocess.SubprocessError,
+    ) as error:
+        print("FAIL: " + str(error), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
