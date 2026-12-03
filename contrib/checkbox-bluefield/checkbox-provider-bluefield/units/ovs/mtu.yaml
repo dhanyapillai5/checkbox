@@ -1,0 +1,21 @@
+# Copyright 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-only
+id: bluefield/ovs/runtime-mtu
+summary: Verify full-MTU IPv4 delivery through the runtime OVS endpoint
+description: |
+  Requires controller-prepared OVS endpoints on both DPUs and private saved state.
+  Send five full-MTU IPv4 probes with fragmentation disabled; require no loss.
+plugin: shell
+user: root
+estimated_duration: 20
+imports:
+  - from com.canonical.certification import executable
+requires:
+  - executable.name == 'ip'
+  - executable.name == 'ping'
+  - executable.name == 'ovs-vsctl'
+environ:
+  - BLUEFIELD_OVS_RUNTIME_STATE
+command: |
+  : "${BLUEFIELD_OVS_RUNTIME_STATE:?Supply the captured OVS runtime state path}"
+  exec python3 "${PLAINBOX_PROVIDER_UNITS:?Missing provider units}/../bin/bluefield_ovs_mtu.py" --state "$BLUEFIELD_OVS_RUNTIME_STATE"
