@@ -182,6 +182,15 @@ class IPerfPerfomanceTestTests(unittest.TestCase):
             test.run_one_thread("iperf3 -c host", 5201)
         self.assertEqual(test._results, ["partial output"])
 
+    def test_fixed_client_port_preserves_the_server_port(self):
+        test = self.make_iperf_test(client_port=42000, num_threads=1)
+        with patch("network.check_output", return_value="report") as execute:
+            test.run_one_thread("iperf3 -c host -R", 5201)
+        self.assertEqual(
+            execute.call_args.args[0],
+            ["iperf3", "-c", "host", "-R", "-p", "5201", "--cport", "42000"],
+        )
+
     def test_run_one_thread_unable_to_connect(self):
         test = self.make_iperf_test()
         exc = CalledProcessError(1, "cmd")
@@ -1413,6 +1422,20 @@ class UDPCommandLineTests(unittest.TestCase):
         ):
             self.assertEqual(network.main(), 0)
         return handler.call_args.args[0]
+
+    def test_fixed_client_port_requires_single_iperf3_worker_and_run(self):
+        valid = ["-3", "--num-threads", "1", "--client-port", "42000"]
+        self.assertEqual(self.capture_options(valid).client_port, 42000)
+        for options in (
+            valid[1:],
+            valid[:1] + valid[3:],
+            valid + ["--num_runs", "2"],
+            valid[:-1] + ["65536"],
+        ):
+            with self.subTest(options=options), redirect_stderr(StringIO()):
+                with self.assertRaises(SystemExit) as error:
+                    self.capture_options(options)
+                self.assertEqual(error.exception.code, 2)
 
     def test_udp_duration_data_size_and_default_selection(self):
         base = [

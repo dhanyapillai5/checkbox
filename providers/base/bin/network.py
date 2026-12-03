@@ -84,6 +84,7 @@ class IPerfPerformanceTest:
         interface_speed_override: str = "",
         udp_bandwidth_mbps: "float | None" = None,
         maximum_loss_percent: "float | None" = None,
+        client_port: "int | None" = None,
     ):
         self.iface = Interface(interface)
         self.interface = interface
@@ -100,6 +101,7 @@ class IPerfPerformanceTest:
         self.reverse = reverse
         self.udp_bandwidth_mbps = udp_bandwidth_mbps
         self.maximum_loss_percent = maximum_loss_percent
+        self.client_port = client_port
 
         # If INTERFACE_SPEED_OVERRIDE specifies a value for this interface,
         # use it instead of the speed reported by ethtool/mii-tool.
@@ -127,6 +129,8 @@ class IPerfPerformanceTest:
     def run_one_thread(self, cmd: str, port_num: int):
         """Run a single test thread, storing the output in self.results[]."""
         cmd = cmd + f" -p {port_num}"
+        if self.client_port is not None:
+            cmd += f" --cport {self.client_port}"
         logger.debug(f"Executing command {cmd}")
         logger.info(f"Connecting to port {port_num} on server....")
         try:
@@ -825,6 +829,7 @@ def run_test(args: Namespace, test_target: str):
             ),
             udp_bandwidth_mbps=getattr(args, "udp_bandwidth_mbps", None),
             maximum_loss_percent=getattr(args, "maximum_loss_percent", None),
+            client_port=getattr(args, "client_port", None),
         )
         if args.datasize:
             iperf_benchmark.data_size = args.datasize
@@ -1346,6 +1351,11 @@ TEST_TARGET_IPERF = iperf-server.example.com
     )
     test_parser.add_argument("--target", type=str)
     test_parser.add_argument(
+        "--client-port",
+        type=int,
+        help="Fixed iperf3 client data port (one worker and one run).",
+    )
+    test_parser.add_argument(
         "--udp",
         action="store_true",
         help=(
@@ -1509,6 +1519,17 @@ TEST_TARGET_IPERF = iperf-server.example.com
     info_parser.set_defaults(func=interface_info)
 
     args = parser.parse_args()
+    client_port = getattr(args, "client_port", None)
+    if client_port is not None and (
+        not 1 <= client_port <= 65535
+        or not args.iperf3
+        or args.test_type != "iperf"
+        or args.num_threads != 1
+        or args.num_runs != 1
+    ):
+        parser.error(
+            "--client-port requires 1..65535, iperf3, one worker and one run"
+        )
     if hasattr(args, "runtime"):
         if not args.udp:
             # Preserve existing TCP defaults, including byte-mode behaviour.
