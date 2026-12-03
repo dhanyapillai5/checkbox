@@ -1,0 +1,12 @@
+# Copyright 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-only
+unit: test plan
+id: bluefield-runtime-ovs-mtu
+name: BlueField runtime OVS full-MTU path check
+description: |
+  Verify full-MTU IPv4 delivery through controller-prepared OVS endpoints.
+  Supply the private saved state path; the controller owns setup and cleanup.
+include:
+  - bluefield/ovs/runtime-mtu
+bootstrap_include:
+  - com.canonical.certification::executable

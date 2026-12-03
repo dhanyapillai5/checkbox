@@ -35,3 +35,16 @@ After a forced kill or failed restoration, inspect saved state and live objects
 before retrying; retain the state file for ownership-checked recovery using
 `bluefield_ovs_runtime.restore` under the same state-file lock. Do not remove
 objects whose ownership or configuration has changed.
+
+## Full-MTU path check
+
+Use `examples/runtime-ovs-mtu.launcher` with the absolute private saved-state
+path after a controller has prepared both OVS endpoints. The saved endpoint
+configuration supplies the local IPv4/prefix, peer IPv4 and MTU. The check
+requires ready, unrestored state and five full-MTU replies with fragmentation
+disabled. It emits `OVS MTU evidence` as JSON in the job log.
+
+The round-trip plan above restores immediately and cannot prepare this traffic
+check. The controller must hold both endpoints ready, then restore endpoint
+addressing before removing the OVS bridges. MTU and IPv6 prerequisites must
+already be configured; this plan does not set them or run throughput tests.
