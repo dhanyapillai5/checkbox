@@ -63,7 +63,7 @@ def stop(child):
     child.wait()
 
 
-def capture(command, flow, seconds):
+def capture(command, flow, seconds, *, report_only=False):
     if type(seconds) is not int or not 5 <= seconds <= 4 * 60 * 60:
         raise ValueError(
             "Require a traffic command budget of 5 to 14400 seconds"
@@ -81,11 +81,22 @@ def capture(command, flow, seconds):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError("Traffic command exceeded its budget")
-            current = dump(min(5, remaining))
+            try:
+                current = dump(min(5, remaining))
+                has_match = matching(current, flow)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                if not report_only:
+                    raise
+                evidence = {
+                    "flow": flow,
+                    "status": "failed",
+                    "error": str(error),
+                }
+                break
             # A dump that completes after iperf exits is not live evidence.
             if child.poll() is not None:
                 break
-            if matching(current, flow):
+            if has_match:
                 if first is not None:
                     try:
                         deltas = growth(first, current, flow)
@@ -99,6 +110,8 @@ def capture(command, flow, seconds):
                             "before": retain(first, deltas),
                             "during": retain(current, deltas),
                         }
+                        if report_only:
+                            evidence["status"] = "passed"
                         break
                 first = current
             try:
@@ -110,6 +123,14 @@ def capture(command, flow, seconds):
         completed = True
         if status:
             raise subprocess.CalledProcessError(status, command)
+        if report_only:
+            if evidence is None:
+                return {
+                    "flow": flow,
+                    "status": "failed",
+                    "error": "No live DOCA counter growth",
+                }
+            return evidence
         if evidence is None:
             raise ValueError("Traffic ended without live DOCA counter growth")
         return evidence

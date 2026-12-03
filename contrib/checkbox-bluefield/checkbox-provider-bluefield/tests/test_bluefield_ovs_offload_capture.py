@@ -81,3 +81,19 @@ class CaptureTests(unittest.TestCase):
             [call.args for call in kill.call_args_list],
             [(child.pid, signal.SIGTERM), (child.pid, signal.SIGKILL)],
         )
+
+    def test_report_only_dump_failure_allows_traffic_to_complete(self):
+        child = self.setup_child()
+        child.wait.side_effect = [0]
+        with (
+            patch.object(capture.subprocess, "Popen", return_value=child),
+            patch.object(
+                capture, "dump", side_effect=FileNotFoundError("ovs-appctl")
+            ),
+            patch.object(capture, "stop") as stop,
+        ):
+            result = capture.capture(["traffic"], FLOW, 10, report_only=True)
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("ovs-appctl", result["error"])
+        child.wait.assert_called_once()
+        stop.assert_not_called()
