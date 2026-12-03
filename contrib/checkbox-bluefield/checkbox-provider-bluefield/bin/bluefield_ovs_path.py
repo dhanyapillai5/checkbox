@@ -19,6 +19,51 @@ import bluefield_ovs_link as link
 import bluefield_ovs_runtime as runtime
 
 
+def setup(
+    state,
+    endpoint_config,
+    persist,
+    net=Path("/sys/class/net"),
+    query=trial.collect,
+    mutate=network.change,
+):
+    """Set up a captured endpoint and leave it ready for subsequent traffic.
+
+    The caller persists capture before invoking this function and retains the
+    state for a later explicit restore. No controller process needs to stay up.
+    """
+    endpoint.validate(endpoint_config, state)
+    if state["status"] != "captured" or any(
+        key in state for key in ("endpoint", "ovs_ipv6", "ovs_mtu")
+    ):
+        raise ValueError("Path setup requires unused captured OVS state")
+    state["path_setup"] = {"status": "setting-up"}
+    persist(state)
+    try:
+        runtime.setup(state, persist, net, query)
+        ipv6.setup(state, persist, net, query)
+        link.setup(state, endpoint_config["mtu"], persist, net, query)
+        endpoint.setup(state, endpoint_config, persist, net, query, mutate)
+        if (
+            state["status"] != "ready"
+            or state.get("restored") is not False
+            or any(
+                state[key].get("status") != "ready"
+                or state[key].get("restored") is not False
+                for key in ("endpoint", "ovs_ipv6", "ovs_mtu")
+            )
+        ):
+            raise ValueError("Missing ready OVS path evidence")
+        state["path_setup"] = {"status": "ready"}
+        persist(state)
+    except BaseException as error:
+        state["path_setup"] = {"status": "failed", "error": str(error)}
+        persist(state)
+        if state["status"] != "captured":
+            restore(state, persist, net, query, mutate)
+        raise
+
+
 def restore(
     state,
     persist,
