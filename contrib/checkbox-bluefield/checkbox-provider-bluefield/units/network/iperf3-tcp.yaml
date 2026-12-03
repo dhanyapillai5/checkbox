@@ -13,6 +13,7 @@ requires:
   - executable.name == 'ethtool'
 environ:
   - TEST_INTERFACE_IPERF
+  - INTERFACE_SPEED_OVERRIDE
   - TEST_TARGET_IPERF
   - IPERF_RUNTIME
   - IPERF_TCP_FAIL_THRESHOLD
@@ -43,6 +44,7 @@ requires:
   - executable.name == 'ethtool'
 environ:
   - TEST_INTERFACE_IPERF
+  - INTERFACE_SPEED_OVERRIDE
   - TEST_TARGET_IPERF
   - IPERF_RUNTIME
   - IPERF_TCP_FAIL_THRESHOLD

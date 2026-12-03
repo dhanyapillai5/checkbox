@@ -2,6 +2,7 @@
 
 - `examples/runtime-ovs.launcher`: bridge/physical-port setup and restoration.
 - `examples/runtime-ovs-mtu.launcher`: full-MTU ping on prepared endpoints.
+- `examples/runtime-ovs-failover.launcher`: OVS bond recovery under continuous ping.
 
 ## Inputs
 
@@ -53,4 +54,19 @@ The probe requires five full-MTU, no-fragmentation replies and logs JSON evidenc
 Setup leaves the path configured; controller termination requires explicit
 recovery. Retain state for cleanup retries; never reuse it across reboots or
 bypass ownership failures. The round-trip launcher restores immediately and
-cannot prepare a traffic session. Throughput is not included.
+cannot prepare a traffic session.
+
+Throughput uses the existing four-job `examples/traffic.launcher` while both
+endpoints are held. Set the test interface to the OVS bridge, peer IPv4 and
+reviewed limits. Supply `INTERFACE_SPEED_OVERRIDE=bridge:Mbps` for the TCP
+denominator; the internal port has no physical advertised speed.
+
+For an OVS-managed active-backup bond, replace `member` with two distinct
+`members` identity objects and add `bond` (unused name) and `primary` (member
+name). Optional `vlan_id` tags the internal access port; physical uplinks carry
+the VLAN. Global policy is checked, never changed. The same setup/restore
+commands apply. Run the failover launcher with the saved state path and explicit
+`BLUEFIELD_FAILOVER_SECONDS` (0.1–30). It disables the active physical member,
+requires three fresh replies through the backup within the limit and restores
+the member. Saved-state recovery also retries interrupted member restoration.
+These are offline-tested helpers; actual OVS/DOCA execution remains unverified.
