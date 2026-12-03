@@ -1,0 +1,24 @@
+# Copyright 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-only
+id: bluefield/ovs/runtime-failover
+summary: Recover OVS active-backup traffic after active member down
+description: |
+  Run continuous echoes, bring the active physical member down, require backup
+  recovery within the configured limit, then restore the physical member.
+plugin: shell
+user: root
+estimated_duration: 60
+imports:
+  - from com.canonical.certification import executable
+requires:
+  - executable.name == 'ip'
+  - executable.name == 'ping'
+  - executable.name == 'ovs-vsctl'
+  - executable.name == 'ovs-appctl'
+environ:
+  - BLUEFIELD_OVS_RUNTIME_STATE
+  - BLUEFIELD_FAILOVER_SECONDS
+command: |
+  : "${BLUEFIELD_OVS_RUNTIME_STATE:?Supply saved OVS state}"
+  : "${BLUEFIELD_FAILOVER_SECONDS:?Supply maximum recovery seconds}"
+  exec python3 "${PLAINBOX_PROVIDER_UNITS:?Missing provider units}/../bin/bluefield_ovs_failover.py" --state "$BLUEFIELD_OVS_RUNTIME_STATE" --maximum-seconds "$BLUEFIELD_FAILOVER_SECONDS"
