@@ -19,6 +19,56 @@ import bluefield_ovs_link as link
 import bluefield_ovs_runtime as runtime
 
 
+def restore(
+    state,
+    persist,
+    net=Path("/sys/class/net"),
+    query=trial.collect,
+    mutate=network.change,
+):
+    """Resume recorded cleanup; preserve lower layers if a dependency fails.
+
+    A successfully removed bridge has no remaining internal interfaces. In that
+    case verify its restoration rather than trying to restore deleted links.
+    """
+    if state["status"] == "restored" and state.get("restored") is True:
+        runtime.restore(state, persist, net, query)
+        if state.get("restored") is not True or state["status"] != "restored":
+            raise ValueError("Missing OVS bridge restoration evidence")
+        state["path_restoration"] = {"status": "restored", "restored": True}
+        persist(state)
+        return
+    state["path_restoration"] = {"status": "restoring", "restored": False}
+    persist(state)
+    try:
+        for key, action, extra in (
+            ("endpoint", endpoint.restore, (mutate,)),
+            ("ovs_mtu", link.restore, ()),
+            ("ovs_ipv6", ipv6.restore, ()),
+        ):
+            if key not in state or state[key].get("restored") is True:
+                continue
+            action(state, persist, net, query, *extra)
+            if (
+                state[key].get("restored") is not True
+                or state[key].get("status") != "restored"
+            ):
+                raise ValueError("Missing restoration evidence for " + key)
+        runtime.restore(state, persist, net, query)
+        if state.get("restored") is not True or state["status"] != "restored":
+            raise ValueError("Missing OVS bridge restoration evidence")
+        state["path_restoration"] = {"status": "restored", "restored": True}
+        persist(state)
+    except BaseException as error:
+        state["path_restoration"] = {
+            "status": "restore-failed",
+            "restored": False,
+            "error": str(error),
+        }
+        persist(state)
+        raise
+
+
 @contextmanager
 def configured(
     config,
