@@ -74,7 +74,9 @@ def snapshot():
             "_uuid,name,datapath_type,ports,other_config,external_ids",
         ),
         "Port": rows(
-            "Port", "_uuid,name,interfaces,bond_mode,tag,trunks,external_ids"
+            "Port",
+            "_uuid,name,interfaces,bond_mode,tag,trunks,external_ids,"
+            "other_config",
         ),
         "Interface": rows("Interface", "_uuid,name,type,options,external_ids"),
     }
