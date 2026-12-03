@@ -86,6 +86,27 @@ def restore(
     state["path_restoration"] = {"status": "restoring", "restored": False}
     persist(state)
     try:
+        fault = state.get("failover", {})
+        if (
+            fault.get("member_restored") is False
+            and fault.get("status") != "starting"
+        ):
+            runtime.guard(state, net, query)
+            if not runtime.owned(state) or fault.get("member") not in {
+                m["name"] for m in runtime.physicals(state["config"])
+            }:
+                raise ValueError(
+                    "Cannot recover an unowned faulted OVS member"
+                )
+            mutate("link", "set", "dev", fault["member"], "up")
+            links = query("-d", "-j", "link", "show")
+            if not any(
+                r["ifname"] == fault["member"] and "UP" in r["flags"]
+                for r in links
+            ):
+                raise ValueError("Faulted OVS member recovery unconfirmed")
+            fault["member_restored"] = True
+            persist(state)
         for key, action, extra in (
             ("endpoint", endpoint.restore, (mutate,)),
             ("ovs_mtu", link.restore, ()),

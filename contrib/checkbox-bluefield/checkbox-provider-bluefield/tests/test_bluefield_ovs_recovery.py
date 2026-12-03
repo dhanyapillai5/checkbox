@@ -83,6 +83,25 @@ class RecoveryTests(unittest.TestCase):
         path.restore(self.state, self.persist)
         self.assertEqual(self.events, ["bridge"])
 
+    def test_interrupted_fault_recovers_member_before_removing_endpoint(self):
+        self.state["config"] = {"members": [{"name": "p0"}, {"name": "p1"}]}
+        self.state["failover"] = {
+            "status": "member-down",
+            "member": "p0",
+            "member_restored": False,
+        }
+        with patch.object(path.runtime, "guard"), patch.object(
+            path.runtime, "owned", return_value=True
+        ):
+            path.restore(
+                self.state,
+                self.persist,
+                query=lambda *a: [{"ifname": "p0", "flags": ["UP"]}],
+                mutate=lambda *a: self.events.append("member-up"),
+            )
+        self.assertEqual(self.events[0], "member-up")
+        self.assertTrue(self.state["failover"]["member_restored"])
+
 
 if __name__ == "__main__":
     unittest.main()
