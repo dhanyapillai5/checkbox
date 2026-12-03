@@ -1,50 +1,56 @@
-# Physical DOCA port OVS check
+# Physical DOCA port OVS checks
 
-Use `examples/runtime-ovs.launcher` with an absolute per-DPU JSON configuration
-path. It creates a temporary bridge and physical `type=doca` port, verifies
-initialization, then removes them and compares original OVS/network state.
-This check sends no traffic.
+- `examples/runtime-ovs.launcher`: bridge/physical-port setup and restoration.
+- `examples/runtime-ovs-mtu.launcher`: full-MTU ping on prepared endpoints.
 
-Example configuration (replace identities, management peer and policy with
-reviewed values for the installed stack):
+## Inputs
+
+OVS JSON (`--config`); replace identities and policy with reviewed values:
 
 ```json
 {
   "hostname": "sandbird",
-  "member": {
-    "name": "p0",
-    "mac": "02:00:00:00:00:01",
-    "pci": "0000:03:00.0"
-  },
+  "member": {"name": "p0", "mac": "02:00:00:00:00:01", "pci": "0000:03:00.0"},
   "bridge": "bf-ovs-test",
-  "policy": {
-    "datapath_type": "netdev",
-    "other_config": {"doca-init": "true"}
-  },
+  "policy": {"datapath_type": "netdev", "other_config": {"doca-init": "true"}},
   "management_peer_ip": "192.0.2.10"
 }
 ```
 
-The physical port must be unused, unnumbered and IPv6-disabled. Management must
-use a separately discovered OOB or tmfifo interface. Global OVS settings are
-checked against the supplied policy, never changed.
+Endpoint JSON (`--endpoint`); reverse addresses on the peer:
 
-State and restoration evidence are saved in the Checkbox session share as
-`bluefield-ovs-state.json`. Cleanup is attempted on failure and interruption.
-After a forced kill or failed restoration, inspect saved state and live objects
-before retrying; retain the state file for ownership-checked recovery using
-`bluefield_ovs_runtime.restore` under the same state-file lock. Do not remove
-objects whose ownership or configuration has changed.
+```json
+{"address": "198.51.100.1/30", "peer_ip": "198.51.100.2", "mtu": 1500}
+```
 
-## Full-MTU path check
+Require an unused, unnumbered, IPv6-disabled physical port, independent OOB/tmfifo
+management and an unused test subnet. The physical path must support the MTU;
+setup changes only the internal port's MTU request. The new internal port must
+be down and unnumbered. Global OVS settings are checked, never changed.
 
-Use `examples/runtime-ovs-mtu.launcher` with the absolute private saved-state
-path after a controller has prepared both OVS endpoints. The saved endpoint
-configuration supplies the local IPv4/prefix, peer IPv4 and MTU. The check
-requires ready, unrestored state and five full-MTU replies with fragmentation
-disabled. It emits `OVS MTU evidence` as JSON in the job log.
+## Run
 
-The round-trip plan above restores immediately and cannot prepare this traffic
-check. The controller must hold both endpoints ready, then restore endpoint
-addressing before removing the OVS bridges. MTU and IPv6 prerequisites must
-already be configured; this plan does not set them or run throughput tests.
+From the provider's `bin` directory, prepare **both DPUs** using fresh state
+paths in private root-owned directories:
+
+```bash
+sudo python3 bluefield_ovs_setup.py --config /root/ovs.json --endpoint /root/endpoint.json --state /root/ovs-state.json
+```
+
+After both are ready, probe each DPU (or use the MTU launcher with the state path):
+
+```bash
+sudo python3 bluefield_ovs_mtu.py --state /root/ovs-state.json
+```
+
+Always restore both DPUs, including after failure:
+
+```bash
+sudo python3 bluefield_ovs_restore.py --state /root/ovs-state.json
+```
+
+The probe requires five full-MTU, no-fragmentation replies and logs JSON evidence.
+Setup leaves the path configured; controller termination requires explicit
+recovery. Retain state for cleanup retries; never reuse it across reboots or
+bypass ownership failures. The round-trip launcher restores immediately and
+cannot prepare a traffic session. Throughput is not included.
