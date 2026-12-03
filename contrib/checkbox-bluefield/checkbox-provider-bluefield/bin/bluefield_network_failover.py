@@ -30,6 +30,7 @@ def failover(
     mutate=runtime.change,
     traffic_factory=Traffic,
     clock=time.monotonic,
+    backend=None,
 ):
     if (
         type(maximum) not in (int, float)
@@ -37,13 +38,22 @@ def failover(
         or not (0.1 <= maximum <= 30)
     ):
         raise ValueError("Supply a recovery limit between 0.1 and 30 seconds")
+
     # Reuse identity, topology, route and full-MTU preflight before any change.
-    mtu.probe(state, target, query=query, net=net)
+    def probe():
+        if backend is None:
+            mtu.probe(state, target, query=query, net=net)
+        else:
+            backend.probe()
+
+    probe()
     config = state["config"]
     names = {m["name"] for m in config["members"]}
-    bond = config["bond_interface"]
+    bond = config.get("bond_interface", config.get("bond"))
 
     def active():
+        if backend is not None:
+            return backend.active()
         links = runtime.owned_links(state, query)
         row = links[bond]["linkinfo"]["info_data"]
         member = row.get("active_slave")
@@ -52,8 +62,21 @@ def failover(
         return member, links
 
     original, _ = active()
+    if original not in names:
+        raise ValueError("Bond has no recognised active physical member")
     backup = next(name for name in names if name != original)
-    traffic = traffic_factory(config, target)
+    traffic = traffic_factory(
+        (
+            config
+            if backend is None
+            else dict(
+                config,
+                vlan_interface=config["bridge"],
+                mtu=state["endpoint"]["config"]["mtu"],
+            )
+        ),
+        target,
+    )
     changed = False
     record = {
         "status": "starting",
@@ -116,14 +139,19 @@ def failover(
     finally:
         try:
             if changed:
-                runtime.identity(state, net)
-                links = runtime.owned_links(state, query)
-                if links[original].get("master") != bond:
-                    raise ValueError("Faulted member attachment changed")
-                mutate("link", "set", "dev", original, "up")
-                links = runtime.owned_links(state, query)
-                if "UP" not in links[original]["flags"]:
-                    raise ValueError("Faulted member admin state not restored")
+                if backend is not None:
+                    backend.restore_member(original)
+                else:
+                    runtime.identity(state, net)
+                    links = runtime.owned_links(state, query)
+                    if links[original].get("master") != bond:
+                        raise ValueError("Faulted member attachment changed")
+                    mutate("link", "set", "dev", original, "up")
+                    links = runtime.owned_links(state, query)
+                    if "UP" not in links[original]["flags"]:
+                        raise ValueError(
+                            "Faulted member admin state not restored"
+                        )
                 record["member_restored"] = True
         except BaseException as error:
             record.update(status="failed", restore_error=str(error))
@@ -135,7 +163,7 @@ def failover(
                 persist(state)
     # Require usable full-MTU delivery again after returning the member.
     try:
-        mtu.probe(state, target, query=query, net=net)
+        probe()
     except BaseException as error:
         record.update(status="failed", error=str(error))
         persist(state)
@@ -145,7 +173,9 @@ def failover(
     return {
         "status": "passed",
         "boot_id": state["boot_id"],
-        "interface": config["vlan_interface"],
+        "interface": (
+            config["vlan_interface"] if backend is None else config["bridge"]
+        ),
         "target": target,
         "faulted_member": original,
         "backup_member": backup,

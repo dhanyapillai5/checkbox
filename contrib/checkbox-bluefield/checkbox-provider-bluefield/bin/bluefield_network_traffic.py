@@ -29,6 +29,11 @@ class Traffic:
                     "1",
                     "-w",
                     "90",
+                    *(
+                        ["-M", "do", "-s", str(config["mtu"] - 28)]
+                        if "mtu" in config
+                        else []
+                    ),
                     target,
                 ],
                 stdout=subprocess.PIPE,
