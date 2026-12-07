@@ -112,6 +112,14 @@ class ManagementInterfaceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     helper.read_expectations(self.source)
 
+    def test_bonding_masters_control_file_is_not_an_interface(self):
+        self.add_interface("oob", "mlxbf_gige")
+        (self.net / "bonding_masters").write_text("bf3-test-bond\n")
+        self.assertEqual(
+            helper.discover_interfaces(self.net),
+            {"oob": {"driver": "mlxbf_gige", "parent_driver": None}},
+        )
+
     def test_broken_device_link_and_absent_sysfs_raise_errors(self):
         self.add_interface("oob", "mlxbf_gige")
         device = self.net / "oob" / "device"

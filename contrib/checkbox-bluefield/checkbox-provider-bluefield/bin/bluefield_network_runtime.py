@@ -135,6 +135,17 @@ def identity(state, net):
     return config
 
 
+def parent_index(row, links):
+    """Return a stacked link's parent ifindex.
+
+    iproute2 JSON reports a same-namespace parent by name ("link") and only
+    uses "link_index" when the name cannot be resolved.
+    """
+    if row.get("link_index") is not None:
+        return row["link_index"]
+    return links.get(row.get("link"), {}).get("ifindex")
+
+
 def owned_links(state, query):
     config = state["config"]
     rows = query("-d", "-j", "link", "show")
@@ -165,8 +176,8 @@ def owned_links(state, query):
             if name in links
         }
         if (
-            row.get("link_index") is not None
-            and row.get("link_index") in parents
+            parent_index(row, links) is not None
+            and parent_index(row, links) in parents
             and row["ifname"] != vlan
         ):
             raise ValueError("Foreign upper interface on trial links")
@@ -187,7 +198,7 @@ def owned_links(state, query):
             raise ValueError("Temporary interface ownership changed: " + name)
         if kind == "vlan" and (
             info.get("info_data", {}).get("id") != config["vlan_id"]
-            or row.get("link_index") != links.get(bond, {}).get("ifindex")
+            or parent_index(row, links) != links.get(bond, {}).get("ifindex")
         ):
             raise ValueError("Temporary VLAN parent/tag changed")
         if kind == "bond" and info.get("info_data", {}).get("mode") != (

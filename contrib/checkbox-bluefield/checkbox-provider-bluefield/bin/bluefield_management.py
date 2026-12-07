@@ -42,6 +42,9 @@ def discover_interfaces(root=Path("/sys/class/net")):
     """Return interface names and their backing device/parent drivers."""
     observed = {}
     for interface in sorted(root.iterdir()):
+        if not interface.is_dir():
+            # Bonding adds the bonding_masters control file to this directory.
+            continue
         try:
             device = (interface / "device").resolve(strict=True)
         except FileNotFoundError:

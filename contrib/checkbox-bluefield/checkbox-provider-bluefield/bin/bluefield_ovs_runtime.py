@@ -344,12 +344,14 @@ def restore(state, persist, net=Path("/sys/class/net"), query=trial.collect):
                 r for r in current["links"] if r["ifname"] == bridge
             ]
             indices = {r["ifindex"] for r in bridge_rows}
+            rows = {r["ifname"]: r for r in current["links"]}
             if any(
                 r["addr_info"]
                 for r in current["addresses"]
                 if r["ifname"] == bridge
             ) or any(
-                r.get("master") == bridge or r.get("link_index") in indices
+                r.get("master") == bridge
+                or network.parent_index(r, rows) in indices
                 for r in current["links"]
                 if r["ifname"] != bridge
             ):

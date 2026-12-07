@@ -64,10 +64,9 @@ class RuntimeTests(unittest.TestCase):
             if kind == "bond":
                 row["linkinfo"]["info_data"]["mode"] = "active-backup"
             else:
-                parent = args[args.index("link", 2) + 1]
-                row["link_index"] = next(
-                    r["ifindex"] for r in self.links if r["ifname"] == parent
-                )
+                # iproute2 JSON names a same-namespace parent; it only
+                # emits link_index when the parent name is unresolvable.
+                row["link"] = args[args.index("link", 2) + 1]
                 row["linkinfo"]["info_data"]["id"] = int(args[-1])
             self.links.append(row)
             self.addresses.append(
@@ -102,6 +101,13 @@ class RuntimeTests(unittest.TestCase):
         if self.calls == self.fail_after:
             self.fail_after = None
             raise subprocess.TimeoutExpired("ip", 30)
+
+    def test_parent_index_resolves_named_or_indexed_parent(self):
+        links = {"bond": {"ifindex": 9}}
+        self.assertEqual(runtime.parent_index({"link": "bond"}, links), 9)
+        self.assertEqual(runtime.parent_index({"link_index": 7}, links), 7)
+        self.assertIsNone(runtime.parent_index({"link": "absent"}, links))
+        self.assertIsNone(runtime.parent_index({}, links))
 
     def setup(self):
         runtime.setup(
