@@ -88,6 +88,7 @@ references, not by copying observed state to construct passing inputs.
 | [`doca/deflate-decompress`](checkbox-provider-bluefield/units/doca/deflate.yaml) | `BLUEFIELD_DOCA_PCI` | DOCA DEFLATE decompression of a zlib fixture and exact output comparison |
 | [`services/required-state`](checkbox-provider-bluefield/units/services/jobs.yaml) | `BLUEFIELD_REQUIRED_SERVICES` | Loaded units, exact active/substates and `Result=success` |
 | [`services/enablement`](checkbox-provider-bluefield/units/services/enablement.yaml) | `BLUEFIELD_SERVICE_ENABLEMENT` | Exact enabled/disabled states, including SysV-backed units |
+| [`services/no-failed-units`](checkbox-provider-bluefield/units/services/jobs.yaml) | None | No failed systemd units; recent journal lines shown for failures |
 | [`image/absent-files`](checkbox-provider-bluefield/units/image/jobs.yaml) | `BLUEFIELD_ABSENT_FILES` | All specified paths absent, including dangling symlinks |
 | [`image/release-marker`](checkbox-provider-bluefield/units/image/jobs.yaml) | `BLUEFIELD_EXPECTED_RELEASE_SUFFIX` | One release identifier in `/etc/mlnx-release` ending in the supplied suffix |
 | [`image/config-settings`](checkbox-provider-bluefield/units/image/settings.yaml) | `BLUEFIELD_EXPECTED_SETTINGS` | Unique literal assignments match file/key/value expectations |
@@ -101,7 +102,6 @@ Stock jobs use `com.canonical.certification::`:
 |---|---|
 | [`disk/detect`](../../providers/base/units/disk/jobs.pxu) | Disk discovery; not filesystem health or identity validation |
 | [`memory/info`](../../providers/base/units/memory/jobs.pxu) | Visible versus installed memory using stock tolerance |
-| [`services/no-failed-units`](../../providers/base/units/services/jobs.yaml) | Failed-unit detection; no reboot or required-unit policy |
 | [`miscellanea/oops`, `miscellanea/oops_results.log`](../../providers/base/units/miscellanea/jobs.pxu) | FWTS oops check and compressed results attachment |
 
 ## Input formats

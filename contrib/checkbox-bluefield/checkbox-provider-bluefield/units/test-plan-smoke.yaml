@@ -8,9 +8,9 @@ description: |
 include:
   - com.canonical.certification::disk/detect
   - com.canonical.certification::memory/info
-  - com.canonical.certification::services/no-failed-units
   - com.canonical.certification::miscellanea/oops
   - com.canonical.certification::miscellanea/oops_results.log
+  - bluefield/services/no-failed-units
   - bluefield/logs/kernel-journal.txt
   - bluefield/logs/service-journal.txt
   - bluefield/cloud-init/completed

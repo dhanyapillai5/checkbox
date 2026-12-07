@@ -13,3 +13,14 @@ estimated_duration: 2
 environ:
   - BLUEFIELD_REQUIRED_SERVICES
 command: bluefield_services.py
+---
+id: bluefield/services/no-failed-units
+summary: Verify systemd lists no failed units
+description: |
+  Fail if systemd lists failed system units or the query fails. Show recent
+  current-boot journal lines for each failed unit. Does not reset, start or
+  restart units, or assert that required services are installed or active.
+plugin: shell
+user: root
+estimated_duration: 2
+command: bluefield_failed_units.py
