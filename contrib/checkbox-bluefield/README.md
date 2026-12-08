@@ -93,7 +93,7 @@ references, not by copying observed state to construct passing inputs.
 | [`image/release-marker`](checkbox-provider-bluefield/units/image/jobs.yaml) | `BLUEFIELD_EXPECTED_RELEASE_SUFFIX` | One release identifier in `/etc/mlnx-release` ending in the supplied suffix |
 | [`image/config-settings`](checkbox-provider-bluefield/units/image/settings.yaml) | `BLUEFIELD_EXPECTED_SETTINGS` | Unique literal assignments match file/key/value expectations |
 | [`ovs/initialization`](checkbox-provider-bluefield/units/ovs/init.yaml) | `BLUEFIELD_OVS_INIT_POLICY` | Expected global settings, temporary bridge/internal-port initialization and verified cleanup |
-| [`sf/lifecycle`](checkbox-provider-bluefield/units/sf/lifecycle.yaml) | `BLUEFIELD_SF_CONFIG` | One temporary devlink subfunction activates with its MAC, auxiliary device, netdev and representor, pings the representor from a temporary namespace, and is removed with original ports, interfaces and namespaces restored |
+| [`sf/lifecycle`](checkbox-provider-bluefield/units/sf/lifecycle.yaml) | `BLUEFIELD_SF_CONFIG` | One temporary mlxdevm subfunction activates with its MAC, auxiliary device, netdev and representor, pings the representor from a temporary namespace, and is removed with original ports, interfaces and namespaces restored |
 | [`logs/kernel-journal.txt`](checkbox-provider-bluefield/units/logs/attachments.yaml) | None | Current-boot kernel journal attachment |
 | [`logs/service-journal.txt`](checkbox-provider-bluefield/units/logs/attachments.yaml) | `BLUEFIELD_REQUIRED_SERVICES` | Current-boot journals for the required services |
 
@@ -194,13 +194,17 @@ Stock jobs use `com.canonical.certification::`:
   ports and cleanup failures fail. Avoid concurrent OVS configuration changes.
   Physical ports, bonds, representors, forwarding and hardware offload are not
   exercised by this job.
-- The subfunction job uses upstream `devlink` and `ip` only and does not touch
-  Open vSwitch. It requires the PF eswitch in switchdev mode, an unused `sfnum`,
-  no existing `bf-sf-test` namespace and unassigned test addresses. The ping
+- The subfunction job uses NVIDIA `mlxdevm` from
+  `/opt/mellanox/iproute2/sbin` for SF ports, `devlink` for the eswitch mode
+  and `ip`; it does not touch Open vSwitch. After activation it moves the SF
+  auxiliary device from `mlx5_core.sf_cfg` to `mlx5_core.sf`, as the DOCA
+  driver requires, and prints the port, device and driver state. It requires
+  the PF eswitch in switchdev mode, an unused `sfnum`, no existing
+  `bf-sf-test` namespace and unassigned test addresses. The ping
   uses the eswitch slow path between the SF and its own representor; it is not
   a throughput, offload or host-visibility test. Cleanup removes the namespace,
   then deactivates and deletes the port, on failure and SIGTERM. SIGKILL cannot
-  run cleanup; remove a leftover port with `devlink port del`.
+  run cleanup; remove a leftover port with `mlxdevm port del`.
 
 ## Running the smoke plan
 

@@ -3,12 +3,14 @@
 id: bluefield/sf/lifecycle
 summary: Create, reach and remove one temporary subfunction
 description: |
-  Add one subfunction with upstream devlink on a switchdev PF, set its
-  reviewed MAC and activate it. Check that the auxiliary device, SF netdev
-  and representor appear, then ping the representor from the SF netdev in a
-  temporary network namespace. The subfunction, namespace and addresses are
-  removed and the original devlink ports, interfaces and namespaces must be
-  restored. No Open vSwitch configuration is used or changed.
+  Add one subfunction with NVIDIA mlxdevm on a switchdev PF, set its
+  reviewed MAC and activate it. Rebind its auxiliary device from the
+  configuration driver to the functional SF driver, as documented for DOCA.
+  Check that the SF netdev and representor appear, then ping the
+  representor from the SF netdev in a temporary network namespace. The
+  subfunction, namespace and addresses are removed and the original ports,
+  interfaces and namespaces must be restored. No Open vSwitch
+  configuration is used or changed.
 plugin: shell
 user: root
 estimated_duration: 60

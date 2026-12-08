@@ -1,4 +1,4 @@
-"""Exercise the subfunction lifecycle against a simulated devlink and sysfs."""
+"""Exercise the subfunction lifecycle against a simulated mlxdevm and sysfs."""
 
 import json
 from pathlib import Path
@@ -19,13 +19,14 @@ CONFIG = {
     "sf_address": "192.168.250.1/30",
     "representor_address": "192.168.250.2/30",
 }
+M = sf.MLXDEVM
 PHYSICAL = {
     "pci/0000:03:00.0/65535": {"flavour": "physical", "netdev": "p0"},
 }
 
 
 class FakeSystem:
-    """A minimal devlink, ip and sysfs model for one PF."""
+    """A minimal mlxdevm, devlink, ip and sysfs model for one PF."""
 
     def __init__(self, root):
         self.root = root
@@ -38,6 +39,8 @@ class FakeSystem:
         self.replies = sf.PING_COUNT
         self.fail = None
         self.leave_port = False
+        self.initial_driver = sf.CONFIG_DRIVER
+        self.writes = []
         self.pci = root / "devices/pci0000:00/" / PF
         self.pci.mkdir(parents=True)
         (root / "bus/auxiliary/devices").mkdir(parents=True)
@@ -46,11 +49,41 @@ class FakeSystem:
     def handle(self):
         return "pci/{}/229409".format(PF)
 
+    def set_driver(self, name):
+        link = self.pci / "mlx5_core.sf.4/driver"
+        if link.is_symlink():
+            link.unlink()
+        if name:
+            target = self.root / "bus/auxiliary/drivers" / name
+            target.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(target)
+
+    def write(self, path, text):
+        """Model auxiliary driver unbind and bind."""
+        self.writes.append((path.parent.name, path.name, text))
+        if path.name == "unbind":
+            self.set_driver(None)
+        elif path.parent.name == sf.SF_DRIVER:
+            self.set_driver(sf.SF_DRIVER)
+            self.attach()
+
     def activate(self):
+        """Activation creates the auxiliary device and representor only."""
         aux = self.pci / "mlx5_core.sf.4"
-        (aux / "mlx5_core.eth.4/net/enp3s0f0s88").mkdir(parents=True)
+        aux.mkdir()
         (aux / "sfnum").write_text("88\n")
         (self.root / "bus/auxiliary/devices/mlx5_core.sf.4").symlink_to(aux)
+        row = self.ports[self.handle()]
+        row["netdev"] = "pf0sf88"
+        row["function"].update(state="active", opstate="detached")
+        self.set_driver(self.initial_driver)
+        if self.initial_driver == sf.SF_DRIVER:
+            self.attach()
+
+    def attach(self):
+        """The functional driver creates the SF netdev and attaches."""
+        aux = self.pci / "mlx5_core.sf.4"
+        (aux / "mlx5_core.eth.4/net/enp3s0f0s88").mkdir(parents=True)
         for name, port in (("pf0sf88", "pf0sf88"), ("enp3s0f0s88", None)):
             path = self.root / "class/net" / name
             path.mkdir()
@@ -64,15 +97,15 @@ class FakeSystem:
             if port:
                 (path / "phys_port_name").write_text(port + "\n")
             self.links.append(name)
-        row = self.ports[self.handle()]
-        row["netdev"] = "pf0sf88"
-        row["function"].update(state="active", opstate="attached")
+        self.ports[self.handle()]["function"]["opstate"] = "attached"
 
     def deactivate(self):
         """Detaching the function removes its auxiliary device and netdevs."""
         function = self.ports[self.handle()]["function"]
+        aux = self.root / "bus/auxiliary/devices/mlx5_core.sf.4"
+        if aux.is_symlink():
+            aux.unlink()
         if function.get("opstate") == "attached":
-            (self.root / "bus/auxiliary/devices/mlx5_core.sf.4").unlink()
             for name in ("pf0sf88", "enp3s0f0s88"):
                 self.links.remove(name)
         function.update(state="inactive", opstate="detached")
@@ -85,11 +118,11 @@ class FakeSystem:
         self.calls.append(args)
         if self.fail and self.fail in args:
             raise subprocess.CalledProcessError(1, args)
-        if args[:3] == ("devlink", "-j", "port"):
+        if args[:3] == (M, "-j", "port"):
             return json.dumps({"port": self.ports})
         if args[:4] == ("devlink", "-j", "dev", "eswitch"):
             return json.dumps({"dev": {args[-1]: {"mode": self.mode}}})
-        if args[:3] == ("devlink", "port", "add"):
+        if args[:3] == (M, "port", "add"):
             self.ports[self.handle()] = {
                 "flavour": "pcisf",
                 "controller": 0,
@@ -98,7 +131,7 @@ class FakeSystem:
                 "function": {"hw_addr": "00:00:00:00:00:00"},
             }
             return ""
-        if args[:4] == ("devlink", "port", "function", "set"):
+        if args[:4] == (M, "port", "function", "set"):
             function = self.ports[args[4]]["function"]
             if args[5] == "hw_addr":
                 function["hw_addr"] = args[6]
@@ -107,7 +140,7 @@ class FakeSystem:
             else:
                 self.deactivate()
             return ""
-        if args[:3] == ("devlink", "port", "del"):
+        if args[:3] == (M, "port", "del"):
             self.remove()
             return ""
         if args[:4] == ("ip", "-j", "netns", "list"):
@@ -151,6 +184,7 @@ class LifecycleTests(unittest.TestCase):
                 command=self.system,
                 root=self.system.root,
                 sleep=lambda _: None,
+                write=self.system.write,
             )
 
     def test_round_trip_creates_pings_and_restores(self):
@@ -181,7 +215,7 @@ class LifecycleTests(unittest.TestCase):
             calls.index(("ip", "netns", "delete", sf.NAMESPACE)),
             calls.index(
                 (
-                    "devlink",
+                    M,
                     "port",
                     "function",
                     "set",
@@ -194,7 +228,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertLess(
             calls.index(
                 (
-                    "devlink",
+                    M,
                     "port",
                     "function",
                     "set",
@@ -203,8 +237,33 @@ class LifecycleTests(unittest.TestCase):
                     "inactive",
                 )
             ),
-            calls.index(("devlink", "port", "del", handle)),
+            calls.index((M, "port", "del", handle)),
         )
+        self.assertEqual(
+            self.system.writes,
+            [
+                (sf.CONFIG_DRIVER, "unbind", "mlx5_core.sf.4"),
+                (sf.SF_DRIVER, "bind", "mlx5_core.sf.4"),
+            ],
+        )
+
+    def test_sf_already_on_functional_driver_is_not_rebound(self):
+        self.system.initial_driver = sf.SF_DRIVER
+        self.assertTrue(self.check()["restored"])
+        self.assertEqual(self.system.writes, [])
+
+    def test_unexpected_driver_fails_and_restores(self):
+        self.system.initial_driver = "other"
+        with self.assertRaisesRegex(ValueError, "Unexpected SF driver"):
+            self.check()
+        self.assertEqual(self.system.ports, PHYSICAL)
+        self.assertEqual(self.system.writes, [])
+
+    def test_unbound_device_times_out_and_restores(self):
+        self.system.initial_driver = None
+        with self.assertRaisesRegex(ValueError, "did not appear"):
+            self.check()
+        self.assertEqual(self.system.ports, PHYSICAL)
 
     def test_legacy_eswitch_or_used_sfnum_is_rejected_without_changes(self):
         self.system.mode = "legacy"
@@ -220,7 +279,7 @@ class LifecycleTests(unittest.TestCase):
             self.check()
         self.assertFalse(
             any(
-                call[:3] == ("devlink", "port", "add")
+                call[:3] == (M, "port", "add")
                 for call in self.system.calls
             )
         )

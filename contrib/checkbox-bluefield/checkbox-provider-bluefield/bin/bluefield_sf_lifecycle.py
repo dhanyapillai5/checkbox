@@ -4,10 +4,12 @@
 
 """Create, verify, ping and delete one temporary BlueField subfunction.
 
-The subfunction is added with upstream devlink on a switchdev PF, given the
-reviewed MAC and activated. Its auxiliary device, SF netdev and representor
-must appear. The SF netdev is moved into a temporary network namespace and
-pings its own representor on a private /30. Everything is removed again and
+The subfunction is added with NVIDIA mlxdevm on a switchdev PF, given the
+reviewed MAC and activated. With the DOCA mlx5 driver the new auxiliary
+device is first claimed by the configuration driver, so it is rebound to the
+functional SF driver. Its SF netdev and representor must then appear. The
+SF netdev is moved into a temporary network namespace and pings its own
+representor on a private /30. Everything is removed again and
 the original devlink ports, interfaces and namespaces must be restored.
 """
 
@@ -27,6 +29,9 @@ NAMESPACE = "bf-sf-test"
 PING_COUNT = 5
 WAIT_SECONDS = 30
 EVIDENCE = "BlueField SF lifecycle evidence: "
+MLXDEVM = "/opt/mellanox/iproute2/sbin/mlxdevm"
+CONFIG_DRIVER = "mlx5_core.sf_cfg"
+SF_DRIVER = "mlx5_core.sf"
 
 
 def validate(config):
@@ -100,7 +105,7 @@ def run(*args, timeout=30):
 
 
 def ports(command):
-    return json.loads(command("devlink", "-j", "port", "show"))["port"]
+    return json.loads(command(MLXDEVM, "-j", "port", "show"))["port"]
 
 
 def find_sf(rows, config):
@@ -174,7 +179,7 @@ def capture(config, command, root):
 
 
 def sf_device(config, root):
-    """Return the SF auxiliary device and its netdev, once both exist."""
+    """Return the SF auxiliary device and its netdev, if they exist."""
     matches = []
     for path in (root / "bus/auxiliary/devices").glob("mlx5_core.sf.*"):
         real = path.resolve()
@@ -192,11 +197,54 @@ def sf_device(config, root):
     return name, (netdevs[0] if len(netdevs) == 1 else None)
 
 
+def driver(device, root):
+    link = root / "bus/auxiliary/devices" / device / "driver"
+    return link.resolve().name if link.exists() else None
+
+
+def report(config, handle, command, root):
+    """Print the port, auxiliary device and driver state for diagnosis."""
+    row = ports(command).get(handle, {})
+    device, netdev = sf_device(config, root)
+    state = {
+        "port": handle,
+        "function": row.get("function", {}),
+        "representor": row.get("netdev"),
+        "auxiliary_device": device,
+        "driver": driver(device, root) if device else None,
+        "netdev": netdev,
+    }
+    print("SF state: " + json.dumps(state, sort_keys=True), flush=True)
+    return row, device, netdev
+
+
+def wait_device(config, command, root, sleep):
+    for _ in range(WAIT_SECONDS):
+        device, _netdev = sf_device(config, root)
+        if device and driver(device, root):
+            return device
+        sleep(1)
+    raise ValueError("Subfunction auxiliary device did not appear")
+
+
+def bind(device, root, write):
+    """Move the SF from the configuration driver to the functional driver."""
+    current = driver(device, root)
+    print("SF driver before bind: {}: {}".format(device, current), flush=True)
+    if current == SF_DRIVER:
+        return
+    if current != CONFIG_DRIVER:
+        raise ValueError("Unexpected SF driver: {}".format(current))
+    drivers = root / "bus/auxiliary/drivers"
+    write(drivers / CONFIG_DRIVER / "unbind", device)
+    write(drivers / SF_DRIVER / "bind", device)
+    print("SF driver after bind: {}: {}".format(device, driver(device, root)))
+
+
 def wait_active(config, handle, command, root, sleep):
     for _ in range(WAIT_SECONDS):
-        row = ports(command).get(handle, {})
+        row, device, netdev = report(config, handle, command, root)
         function = row.get("function", {})
-        device, netdev = sf_device(config, root)
         if (
             function.get("state") == "active"
             and function.get("opstate") == "attached"
@@ -207,6 +255,11 @@ def wait_active(config, handle, command, root, sleep):
             return row, device, netdev
         sleep(1)
     raise ValueError("Subfunction did not become active with a netdev")
+
+
+def write_sysfs(path, text):
+    print("Write: {} > {}".format(text, path), flush=True)
+    path.write_text(text)
 
 
 def verify(config, row, netdev, root):
@@ -293,13 +346,19 @@ def cleanup(config, journal, command):
                 journal["representor"],
             )
         attempt(
-            "devlink", "port", "function", "set", handle, "state", "inactive"
+            MLXDEVM, "port", "function", "set", handle, "state", "inactive"
         )
-        attempt("devlink", "port", "del", handle)
+        attempt(MLXDEVM, "port", "del", handle)
     return errors
 
 
-def check(config, command=run, root=Path("/sys"), sleep=time.sleep):
+def check(
+    config,
+    command=run,
+    root=Path("/sys"),
+    sleep=time.sleep,
+    write=write_sysfs,
+):
     validate(config)
     before = capture(config, command, root)
     journal = {}
@@ -312,7 +371,7 @@ def check(config, command=run, root=Path("/sys"), sleep=time.sleep):
     try:
         # capture() proved the sfnum unused, so any matching port is ours.
         command(
-            "devlink",
+            MLXDEVM,
             "port",
             "add",
             "pci/" + config["pf_pci"],
@@ -327,7 +386,7 @@ def check(config, command=run, root=Path("/sys"), sleep=time.sleep):
         if not handle:
             raise ValueError("Added subfunction port not found")
         command(
-            "devlink",
+            MLXDEVM,
             "port",
             "function",
             "set",
@@ -335,9 +394,8 @@ def check(config, command=run, root=Path("/sys"), sleep=time.sleep):
             "hw_addr",
             config["mac"],
         )
-        command(
-            "devlink", "port", "function", "set", handle, "state", "active"
-        )
+        command(MLXDEVM, "port", "function", "set", handle, "state", "active")
+        bind(wait_device(config, command, root, sleep), root, write)
         row, device, netdev = wait_active(config, handle, command, root, sleep)
         representor = verify(config, row, netdev, root)
         journal["representor"] = representor
@@ -384,6 +442,8 @@ def main():
     try:
         if os.geteuid() != 0:
             raise ValueError("Subfunction lifecycle requires root")
+        if not os.access(MLXDEVM, os.X_OK):
+            raise ValueError("NVIDIA mlxdevm not found: " + MLXDEVM)
         check(json.loads(args.config.read_text()))
     except (
         OSError,
