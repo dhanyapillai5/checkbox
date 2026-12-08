@@ -193,7 +193,10 @@ def sf_device(config, root):
     if len(matches) != 1:
         return None, None
     name, real = matches[0]
-    netdevs = [p.name for p in real.glob("mlx5_core.eth.*/net/*")]
+    # DOCA parents the SF netdev to the SF device; upstream may use the
+    # Ethernet auxiliary child instead.
+    netdevs = [p.name for p in real.glob("net/*")]
+    netdevs += [p.name for p in real.glob("mlx5_core.eth.*/net/*")]
     return name, (netdevs[0] if len(netdevs) == 1 else None)
 
 

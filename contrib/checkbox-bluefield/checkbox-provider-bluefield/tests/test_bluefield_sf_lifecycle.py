@@ -40,6 +40,8 @@ class FakeSystem:
         self.fail = None
         self.leave_port = False
         self.initial_driver = sf.CONFIG_DRIVER
+        # BlueField DOCA parents the SF netdev to the SF device itself.
+        self.netdev_parent = "net"
         self.writes = []
         self.pci = root / "devices/pci0000:00/" / PF
         self.pci.mkdir(parents=True)
@@ -83,7 +85,8 @@ class FakeSystem:
     def attach(self):
         """The functional driver creates the SF netdev and attaches."""
         aux = self.pci / "mlx5_core.sf.4"
-        (aux / "mlx5_core.eth.4/net/enp3s0f0s88").mkdir(parents=True)
+        (aux / "mlx5_core.eth.4").mkdir()
+        (aux / self.netdev_parent / "enp3s0f0s88").mkdir(parents=True)
         for name, port in (("pf0sf88", "pf0sf88"), ("enp3s0f0s88", None)):
             path = self.root / "class/net" / name
             path.mkdir()
@@ -246,6 +249,10 @@ class LifecycleTests(unittest.TestCase):
                 (sf.SF_DRIVER, "bind", "mlx5_core.sf.4"),
             ],
         )
+
+    def test_netdev_under_ethernet_auxiliary_device_is_found(self):
+        self.system.netdev_parent = "mlx5_core.eth.4/net"
+        self.assertEqual(self.check()["netdev"], "enp3s0f0s88")
 
     def test_sf_already_on_functional_driver_is_not_rebound(self):
         self.system.initial_driver = sf.SF_DRIVER
