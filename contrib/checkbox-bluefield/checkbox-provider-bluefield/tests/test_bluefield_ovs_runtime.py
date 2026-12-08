@@ -324,6 +324,242 @@ class PhysicalOvsLifecycleTests(unittest.TestCase):
         self.assertEqual(runtime.validate(CONFIG), CONFIG)
 
 
+VF_CONFIG = {**CONFIG, "representor": "pf0vf0", "hw_offload": True}
+
+
+def vf_attached(vlan=None):
+    result = attached()
+    marker = {"checkbox-owner": "test-owner"}
+    result["Bridge"]["bf-test"]["ports"].append(["uuid", "vf"])
+    result["Port"]["pf0vf0"] = {
+        "_uuid": "vf",
+        "name": "pf0vf0",
+        "external_ids": marker,
+        "interfaces": "if-vf",
+        "bond_mode": [],
+        "tag": [] if vlan is None else vlan,
+        "trunks": [],
+    }
+    if vlan is not None:
+        result["Port"]["bf-test"]["tag"] = vlan
+    result["Interface"]["pf0vf0"] = {
+        "_uuid": "if-vf",
+        "name": "pf0vf0",
+        "type": "doca",
+        "options": {},
+        "external_ids": marker,
+    }
+    result["Open_vSwitch"]["global"]["other_config"]["hw-offload"] = "true"
+    return result
+
+
+class RepresentorOffloadLifecycleTests(PhysicalOvsLifecycleTests):
+    """Bridge with a VF representor and run-owned hw-offload."""
+
+    vlan = None
+
+    def setUp(self):
+        super().setUp()
+        self.restarts = 0
+        self.config = dict(VF_CONFIG)
+        if self.vlan is not None:
+            self.config["vlan_id"] = self.vlan
+        self.current = self.vf_state()
+        self.mocks[0].return_value = self.config
+
+    def vf_state(self):
+        value = state()
+        value["config"] = dict(self.config)
+        value["hw_offload_change"] = True
+        return value
+
+    def restart(self):
+        self.restarts += 1
+
+    def command(self, *args):
+        self.events.append(args[0])
+        other = self.database["Open_vSwitch"]["global"]["other_config"]
+        if args == (
+            "set",
+            "Open_vSwitch",
+            ".",
+            "other_config:hw-offload=true",
+        ):
+            other["hw-offload"] = "true"
+        elif args == (
+            "remove",
+            "Open_vSwitch",
+            ".",
+            "other_config",
+            "hw-offload",
+        ):
+            other.pop("hw-offload", None)
+        elif args[0] == "add-br":
+            self.database = vf_attached(self.vlan)
+            if self.failure:
+                raise self.failure
+        elif args == ("--if-exists", "del-br", "bf-test"):
+            offload = other.get("hw-offload")
+            self.database = copy.deepcopy(BASE)
+            if offload:
+                self.database["Open_vSwitch"]["global"]["other_config"][
+                    "hw-offload"
+                ] = offload
+        else:
+            self.fail("Unexpected OVS mutation: " + repr(args))
+
+    def rows(self, table, columns):
+        result = super().rows(table, columns)
+        if table == "Interface":
+            result["pf0vf0"] = {
+                "name": "pf0vf0",
+                "type": "doca",
+                "ofport": 3,
+                "error": [],
+            }
+        return result
+
+    def setup_bridge(self):
+        runtime.setup(
+            self.current, self.persist, query=self.query, restart=self.restart
+        )
+
+    def restore_bridge(self):
+        runtime.restore(
+            self.current, self.persist, query=self.query, restart=self.restart
+        )
+
+    def test_round_trip_journals_before_atomic_doca_create(self):
+        self.setup_bridge()
+        self.assertEqual(self.current["status"], "ready")
+        # Offload intent is journalled before the global change is made.
+        self.assertEqual(
+            self.events[:4], ["setting-up", "setting-up", "set", "add-br"]
+        )
+        self.assertTrue(self.saved[1]["hw_offload_set"])
+        add = [c.args for c in self.mocks[3].call_args_list][1]
+        self.assertIn("pf0vf0", add)
+        self.assertIn(
+            "tag=[]" if self.vlan is None else "tag=" + str(self.vlan), add
+        )
+        self.assertIn("pf0vf0", self.current["initialization"]["interfaces"])
+        self.restore_bridge()
+        self.assertTrue(self.current["restored"])
+        self.assertFalse(self.current["hw_offload_set"])
+        self.assertEqual(self.restarts, 2)
+        self.assertEqual(self.database, BASE)
+        self.restore_bridge()
+        self.assertEqual(self.restarts, 2)
+
+    def test_existing_offload_is_left_unchanged(self):
+        BASE_ON = copy.deepcopy(BASE)
+        BASE_ON["Open_vSwitch"]["global"]["other_config"][
+            "hw-offload"
+        ] = "true"
+        self.database = copy.deepcopy(BASE_ON)
+        self.current["ovs"] = copy.deepcopy(BASE_ON)
+        self.current["hw_offload_change"] = False
+        self.setup_bridge()
+        self.restore_bridge()
+        self.assertEqual(self.restarts, 0)
+        self.assertEqual(self.database, BASE_ON)
+
+    def test_timeout_after_commit_and_interrupt_restore(self):
+        for failure in (
+            subprocess.TimeoutExpired("ovs-vsctl", 30),
+            KeyboardInterrupt(),
+        ):
+            with self.subTest(failure=failure):
+                self.current = self.vf_state()
+                self.database = copy.deepcopy(BASE)
+                self.failure = failure
+                with self.assertRaises(type(failure)):
+                    self.setup_bridge()
+                self.assertTrue(self.current["restored"])
+                self.assertEqual(self.database, BASE)
+
+    def test_failed_attachment_cannot_be_ready(self):
+        self.bad_port = True
+        with self.assertRaisesRegex(ValueError, "initialize"):
+            self.setup_bridge()
+        self.assertTrue(self.current["restored"])
+        self.assertEqual(self.database, BASE)
+
+    def test_foreign_owner_port_or_interface_blocks_cleanup(self):
+        self.current["status"] = "ready"
+        self.current["hw_offload_set"] = True
+        self.database = vf_attached(self.vlan)
+        self.database["Port"]["pf0vf0"]["tag"] = 999
+        with self.assertRaises(ValueError):
+            self.restore_bridge()
+        self.assertEqual(self.current["status"], "restore-failed")
+
+    def test_foreign_bridge_address_blocks_deletion(self):
+        self.skipTest("Covered by the physical-path lifecycle")
+
+    def test_restoration_mismatch_cannot_pass_and_can_be_retried(self):
+        self.skipTest("Covered by the physical-path lifecycle")
+
+    def test_context_restores_after_caller_failure(self):
+        self.skipTest("Covered by the physical-path lifecycle")
+
+    def test_changed_network_or_ovs_prevents_mutation(self):
+        self.skipTest("Covered by the physical-path lifecycle")
+
+    def test_missing_bridge_with_orphan_or_preserved_drift_fails(self):
+        self.skipTest("Covered by the physical-path lifecycle")
+
+    def test_management_loss_or_replaced_member_blocks_setup(self):
+        self.skipTest("Covered by the physical-path lifecycle")
+
+    def test_ready_state_cannot_be_used_for_a_second_setup(self):
+        self.skipTest("Covered by the physical-path lifecycle")
+
+    def test_reject_invalid_configuration(self):
+        for update in (
+            {"representor": "p1"},
+            {"representor": "pf0vf"},
+            {"hw_offload": False},
+            {
+                "members": [CONFIG["member"], CONFIG["member"]],
+                "bond": "b",
+                "primary": "p0",
+            },
+        ):
+            with self.subTest(update=update), self.assertRaises(ValueError):
+                runtime.validate({**VF_CONFIG, **update})
+        self.assertEqual(runtime.validate(VF_CONFIG), VF_CONFIG)
+
+
+class TaggedRepresentorOffloadLifecycleTests(RepresentorOffloadLifecycleTests):
+    vlan = 100
+
+
+class RestartOvsTests(unittest.TestCase):
+    def test_restart_waits_for_database(self):
+        results = iter([1, 1, 0])
+        calls = []
+
+        def run(command, **kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(
+                command, 0 if command[0] == "systemctl" else next(results)
+            )
+
+        runtime.restart_ovs(run=run, sleep=lambda s: None)
+        self.assertEqual(
+            calls[0], ["systemctl", "restart", "openvswitch-switch"]
+        )
+        self.assertEqual(len(calls), 4)
+
+    def test_restart_without_database_fails(self):
+        def run(command, **kwargs):
+            return subprocess.CompletedProcess(command, 1)
+
+        with self.assertRaisesRegex(ValueError, "did not return"):
+            runtime.restart_ovs(run=run, sleep=lambda s: None, attempts=2)
+
+
 class PhysicalOvsCaptureTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -415,6 +651,25 @@ class PhysicalOvsCaptureTests(unittest.TestCase):
         self.route = [{"dev": "p0"}]
         with self.assertRaisesRegex(ValueError, "management"):
             self.capture()
+
+    def test_vf_representor_must_exist_unused_and_records_offload(self):
+        rep = self.net / "pf0vf0"
+        rep.mkdir()
+        (rep / "phys_port_name").write_text("pf0vf0\n")
+        self.drivers["pf0vf0"] = {"driver": "mlx5_core"}
+        self.network["links"].append(
+            {"ifname": "pf0vf0", "ifindex": 7, "address": "aa:bb:cc:dd:ee:ff"}
+        )
+        captured = runtime.capture(VF_CONFIG, self.net, lambda *a: self.route)
+        self.assertEqual(captured["representor_ifindex"], 7)
+        self.assertTrue(captured["hw_offload_change"])
+        (rep / "master").touch()
+        with self.assertRaisesRegex(ValueError, "unused VF representor"):
+            runtime.capture(VF_CONFIG, self.net, lambda *a: self.route)
+        (rep / "master").unlink()
+        del self.drivers["pf0vf0"]
+        with self.assertRaisesRegex(ValueError, "representor missing"):
+            runtime.capture(VF_CONFIG, self.net, lambda *a: self.route)
 
     def test_representor_or_pci_identity_mismatch_is_rejected(self):
         (self.net / "p0" / "phys_port_name").write_text("pf0hpf")

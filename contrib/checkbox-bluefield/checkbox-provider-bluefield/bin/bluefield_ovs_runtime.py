@@ -10,12 +10,15 @@ by this foundation. Restore can be retried using the same persisted state.
 """
 
 from contextlib import contextmanager
+import copy
 import ipaddress
 import json
 import os
 from pathlib import Path
 import re
 import socket
+import subprocess
+import time
 import uuid
 
 import bluefield_network_runtime as network
@@ -32,7 +35,8 @@ def validate(config):
         "management_peer_ip",
     }
     bond_keys = (keys - {"member"}) | {"members", "bond", "primary"}
-    if not isinstance(config, dict) or set(config) - {"vlan_id"} not in (
+    optional = {"vlan_id", "representor", "hw_offload"}
+    if not isinstance(config, dict) or set(config) - optional not in (
         keys,
         bond_keys,
     ):
@@ -46,6 +50,14 @@ def validate(config):
         or not 1 <= config["vlan_id"] <= 4094
     ):
         raise ValueError("Require VLAN ID 1–4094")
+    if "representor" in config and (
+        "members" in config
+        or not isinstance(config["representor"], str)
+        or not re.fullmatch(r"pf[01]vf[0-9]{1,3}", config["representor"])
+    ):
+        raise ValueError("Require a pfNvfM representor on a physical path")
+    if "hw_offload" in config and config["hw_offload"] is not True:
+        raise ValueError("hw_offload must be true when supplied")
     if "members" in config:
         if (
             not isinstance(members, list)
@@ -128,6 +140,13 @@ def identity(state, net):
             raise ValueError(
                 "Physical OVS host, boot or device identity changed"
             )
+    if "representor" in config:
+        name = config["representor"]
+        if (
+            drivers.get(name, {}).get("driver") != "mlx5_core"
+            or (net / name / "phys_port_name").read_text().strip() != name
+        ):
+            raise ValueError("VF representor missing or identity changed")
     return config
 
 
@@ -177,6 +196,17 @@ def capture(config, net=Path("/sys/class/net"), query=trial.collect):
             raise ValueError("OVS bond name already exists")
     else:
         state["ifindex"] = next(iter(indices.values()))
+    if "representor" in config:
+        name = config["representor"]
+        rows = [r for r in state["network"]["links"] if r["ifname"] == name]
+        if (
+            len(rows) != 1
+            or rows[0].get("master")
+            or (net / name / "master").exists()
+            or name in interfaces
+        ):
+            raise ValueError("Require an unused VF representor")
+        state["representor_ifindex"] = rows[0]["ifindex"]
     for table in ("Bridge", "Port", "Interface"):
         if any(name in state["ovs"][table] for name in object_names(config)):
             raise ValueError("Physical port or bridge already exists in OVS")
@@ -186,6 +216,11 @@ def capture(config, net=Path("/sys/class/net"), query=trial.collect):
         for key, value in config["policy"]["other_config"].items()
     ):
         raise ValueError("OVS global policy mismatch")
+    if config.get("hw_offload"):
+        # Only enable (and later remove) offload when it is not already on.
+        state["hw_offload_change"] = (
+            globals_[0]["other_config"].get("hw-offload") != "true"
+        )
     state.update(status="captured", restored=False, owner=uuid.uuid4().hex)
     return state
 
@@ -195,7 +230,64 @@ def object_names(config):
         config["bridge"],
         *[m["name"] for m in physicals(config)],
         *([config["bond"]] if "bond" in config else []),
+        *([config["representor"]] if "representor" in config else []),
     ]
+
+
+def ports(config):
+    """Bridge port names and the interfaces each port holds."""
+    members = [m["name"] for m in physicals(config)]
+    result = {config["bridge"]: [config["bridge"]]}
+    result[config.get("bond", members[0])] = members
+    if "representor" in config:
+        result[config["representor"]] = [config["representor"]]
+    return result
+
+
+def without_offload(snapshot, state):
+    """Hide a run-owned hw-offload change from preserved-config checks."""
+    if not state.get("hw_offload_set"):
+        return snapshot
+    result = copy.deepcopy(snapshot)
+    for row in result["Open_vSwitch"].values():
+        if isinstance(row.get("other_config"), dict):
+            row["other_config"].pop("hw-offload", None)
+    return result
+
+
+def restart_ovs(run=subprocess.run, sleep=time.sleep, attempts=30):
+    """Restart OVS so hw-offload applies, then wait for the database."""
+    run(
+        ["systemctl", "restart", "openvswitch-switch"],
+        check=True,
+        timeout=120,
+    )
+    for _ in range(attempts):
+        if (
+            run(
+                ["ovs-vsctl", "--timeout=5", "show"],
+                capture_output=True,
+                timeout=10,
+            ).returncode
+            == 0
+        ):
+            return
+        sleep(2)
+    raise ValueError("OVS did not return after restart")
+
+
+def set_offload(state, persist, enable, restart=restart_ovs):
+    if enable:
+        # Journal intent first: a restart can fail after the change applies.
+        state["hw_offload_set"] = True
+        persist(state)
+        ovs.query("set", "Open_vSwitch", ".", "other_config:hw-offload=true")
+    else:
+        ovs.query("remove", "Open_vSwitch", ".", "other_config", "hw-offload")
+    restart()
+    if not enable:
+        state["hw_offload_set"] = False
+        persist(state)
 
 
 def capture_member(state, member_config, interfaces, net):
@@ -241,6 +333,8 @@ def owned(state):
     bridge = config["bridge"]
     members = [m["name"] for m in physicals(config)]
     uplink = config.get("bond", members[0])
+    owned_ports = ports(config)
+    tagged = {bridge, config.get("representor")}
     marker = {"checkbox-owner": state["owner"]}
     record = current["Bridge"].get(bridge)
     if record is not None:
@@ -250,13 +344,11 @@ def owned(state):
         ):
             raise ValueError("Temporary bridge ownership or datapath changed")
         if references(record["ports"]) != {
-            current["Port"].get(name, {}).get("_uuid")
-            for name in (bridge, uplink)
+            current["Port"].get(name, {}).get("_uuid") for name in owned_ports
         }:
             raise ValueError("Unexpected ports on temporary bridge")
-        for name in (bridge, uplink):
+        for name, names in owned_ports.items():
             port = current["Port"].get(name, {})
-            names = members if name == uplink else [bridge]
             if (
                 port.get("external_ids") != marker
                 or port.get("bond_mode")
@@ -266,7 +358,7 @@ def owned(state):
                     else []
                 )
                 or port.get("tag")
-                != (config.get("vlan_id", []) if name == bridge else [])
+                != (config.get("vlan_id", []) if name in tagged else [])
                 or port.get("trunks") != []
                 or port.get("other_config", {})
                 != (
@@ -300,7 +392,9 @@ def owned(state):
         for table in ("Port", "Interface"):
             for name in object_names(config):
                 baseline[table].pop(name, None)
-    if ovs.canonical(baseline) != ovs.canonical(state["ovs"]):
+    if ovs.canonical(without_offload(baseline, state)) != ovs.canonical(
+        state["ovs"]
+    ):
         raise ValueError(
             "Pre-existing OVS configuration changed or orphan found"
         )
@@ -323,7 +417,13 @@ def guard(state, net, query):
     management(config, state["management_interfaces"], query)
 
 
-def restore(state, persist, net=Path("/sys/class/net"), query=trial.collect):
+def restore(
+    state,
+    persist,
+    net=Path("/sys/class/net"),
+    query=trial.collect,
+    restart=restart_ovs,
+):
     if state["status"] not in (
         "setting-up",
         "ready",
@@ -359,6 +459,8 @@ def restore(state, persist, net=Path("/sys/class/net"), query=trial.collect):
             ovs.query("--if-exists", "del-br", state["config"]["bridge"])
         if owned(state):
             raise ValueError("Temporary OVS bridge still present")
+        if state.get("hw_offload_set"):
+            set_offload(state, persist, False, restart)
         state["ovs_restoration"] = ovs.snapshot()
         if ovs.canonical(state["ovs_restoration"]) != ovs.canonical(
             state["ovs"]
@@ -377,7 +479,13 @@ def restore(state, persist, net=Path("/sys/class/net"), query=trial.collect):
         raise
 
 
-def setup(state, persist, net=Path("/sys/class/net"), query=trial.collect):
+def setup(
+    state,
+    persist,
+    net=Path("/sys/class/net"),
+    query=trial.collect,
+    restart=restart_ovs,
+):
     if state["status"] != "captured":
         raise ValueError("OVS setup requires an unused captured state")
     guard(state, net, query)
@@ -402,6 +510,9 @@ def setup(state, persist, net=Path("/sys/class/net"), query=trial.collect):
     state.update(status="setting-up", restored=False)
     persist(state)
     try:
+        if state.get("hw_offload_change"):
+            set_offload(state, persist, True, restart)
+            guard(state, net, query)
         # One atomic transaction: a timeout can commit, hence the saved intent
         # and unconditional ownership-checked restore in the failure path.
         command = [
@@ -457,7 +568,27 @@ def setup(state, persist, net=Path("/sys/class/net"), query=trial.collect):
                 members[0],
                 marker,
             ]
-        for member in members:
+        doca = list(members)
+        if "representor" in config:
+            representor = config["representor"]
+            doca.append(representor)
+            command += [
+                "--",
+                "add-port",
+                bridge,
+                representor,
+                "--",
+                "set",
+                "Port",
+                representor,
+                marker,
+                (
+                    "tag=" + str(config["vlan_id"])
+                    if "vlan_id" in config
+                    else "tag=[]"
+                ),
+            ]
+        for member in doca:
             command += ["--", "set", "Interface", member, "type=doca", marker]
         ovs.query(*command)
         if not owned(state):
@@ -471,7 +602,7 @@ def setup(state, persist, net=Path("/sys/class/net"), query=trial.collect):
         interfaces = ovs.rows("Interface", "name,type,ofport,error")
         for name, kind in [
             (bridge, "internal"),
-            *[(m, "doca") for m in members],
+            *[(m, "doca") for m in doca],
         ]:
             row = interfaces.get(name, {})
             if (
@@ -488,7 +619,7 @@ def setup(state, persist, net=Path("/sys/class/net"), query=trial.collect):
             initialization={
                 "bridge": bridges[bridge],
                 "interfaces": {
-                    name: interfaces[name] for name in (bridge, *members)
+                    name: interfaces[name] for name in (bridge, *doca)
                 },
             },
         )
@@ -496,7 +627,7 @@ def setup(state, persist, net=Path("/sys/class/net"), query=trial.collect):
     except BaseException as error:
         state.update(status="setup-failed", setup_error=str(error))
         persist(state)
-        restore(state, persist, net, query)
+        restore(state, persist, net, query, restart)
         raise
 
 
