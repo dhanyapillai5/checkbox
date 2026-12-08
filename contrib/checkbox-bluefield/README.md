@@ -93,6 +93,7 @@ references, not by copying observed state to construct passing inputs.
 | [`image/release-marker`](checkbox-provider-bluefield/units/image/jobs.yaml) | `BLUEFIELD_EXPECTED_RELEASE_SUFFIX` | One release identifier in `/etc/mlnx-release` ending in the supplied suffix |
 | [`image/config-settings`](checkbox-provider-bluefield/units/image/settings.yaml) | `BLUEFIELD_EXPECTED_SETTINGS` | Unique literal assignments match file/key/value expectations |
 | [`ovs/initialization`](checkbox-provider-bluefield/units/ovs/init.yaml) | `BLUEFIELD_OVS_INIT_POLICY` | Expected global settings, temporary bridge/internal-port initialization and verified cleanup |
+| [`sf/lifecycle`](checkbox-provider-bluefield/units/sf/lifecycle.yaml) | `BLUEFIELD_SF_CONFIG` | One temporary devlink subfunction activates with its MAC, auxiliary device, netdev and representor, pings the representor from a temporary namespace, and is removed with original ports, interfaces and namespaces restored |
 | [`logs/kernel-journal.txt`](checkbox-provider-bluefield/units/logs/attachments.yaml) | None | Current-boot kernel journal attachment |
 | [`logs/service-journal.txt`](checkbox-provider-bluefield/units/logs/attachments.yaml) | `BLUEFIELD_REQUIRED_SERVICES` | Current-boot journals for the required services |
 
@@ -129,6 +130,7 @@ Stock jobs use `com.canonical.certification::`:
 | `BLUEFIELD_EXPECTED_RELEASE_SUFFIX` | Nonempty whitespace-free suffix starting `_` |
 | `BLUEFIELD_EXPECTED_SETTINGS` | JSON list of string `file`/`key`/`value` objects; [example](checkbox-provider-bluefield/data/image/expected-settings.json) |
 | `BLUEFIELD_OVS_INIT_POLICY` | JSON string map `other_config` and explicit `datapath_type`; [example](checkbox-provider-bluefield/data/ovs/init-policy.json) |
+| `BLUEFIELD_SF_CONFIG` | JSON `hostname`, switchdev `pf_pci`, `pfnum` (0–1), unused `sfnum` (1–999), locally administered lowercase `mac`, and `sf_address`/`representor_address` as two hosts in one private /30; [example](checkbox-provider-bluefield/data/sf/sf-lifecycle.json) |
 
 ### Behaviour and limits
 
@@ -192,6 +194,13 @@ Stock jobs use `com.canonical.certification::`:
   ports and cleanup failures fail. Avoid concurrent OVS configuration changes.
   Physical ports, bonds, representors, forwarding and hardware offload are not
   exercised by this job.
+- The subfunction job uses upstream `devlink` and `ip` only and does not touch
+  Open vSwitch. It requires the PF eswitch in switchdev mode, an unused `sfnum`,
+  no existing `bf-sf-test` namespace and unassigned test addresses. The ping
+  uses the eswitch slow path between the SF and its own representor; it is not
+  a throughput, offload or host-visibility test. Cleanup removes the namespace,
+  then deactivates and deletes the port, on failure and SIGTERM. SIGKILL cannot
+  run cleanup; remove a leftover port with `devlink port del`.
 
 ## Running the smoke plan
 

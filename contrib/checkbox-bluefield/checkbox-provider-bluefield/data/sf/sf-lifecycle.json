@@ -1,0 +1,9 @@
+{
+  "hostname": "bf3-dpu",
+  "pf_pci": "0000:03:00.0",
+  "pfnum": 0,
+  "sfnum": 88,
+  "mac": "02:00:00:00:00:88",
+  "sf_address": "192.168.250.1/30",
+  "representor_address": "192.168.250.2/30"
+}

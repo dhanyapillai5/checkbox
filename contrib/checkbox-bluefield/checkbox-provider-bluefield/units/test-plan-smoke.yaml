@@ -32,5 +32,6 @@ include:
   - bluefield/interfaces/expected-roles
   - bluefield/management/expected-interfaces
   - bluefield/management/tmfifo-address-trial
+  - bluefield/sf/lifecycle
 bootstrap_include:
   - com.canonical.certification::executable
