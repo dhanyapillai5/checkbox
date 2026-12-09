@@ -268,13 +268,31 @@ class PhysicalOvsLifecycleTests(unittest.TestCase):
                     self.restore_bridge()
         self.mocks[3].assert_not_called()
 
+    def test_restore_resets_physical_mtu_after_detaching_from_ovs(self):
+        self.setup_bridge()
+        observed = copy.deepcopy(NETWORK)
+        observed["links"][0]["mtu"] = 1550
+        self.mocks[1].return_value = observed
+
+        def change(*args):
+            self.assertEqual(self.database, BASE)
+            self.assertEqual(args, ("link", "set", "dev", "p0", "mtu", "1500"))
+            observed["links"][0]["mtu"] = 1500
+
+        with patch.object(runtime.network, "change", side_effect=change) as ip:
+            self.restore_bridge()
+            self.assertTrue(self.current["restored"])
+            self.restore_bridge()
+            ip.assert_called_once()
+
     def test_restoration_mismatch_cannot_pass_and_can_be_retried(self):
         self.setup_bridge()
         changed = copy.deepcopy(NETWORK)
         changed["links"][0]["mtu"] = 9000
         self.mocks[1].return_value = changed
-        with self.assertRaisesRegex(ValueError, "not restored"):
-            self.restore_bridge()
+        with patch.object(runtime.network, "change"):
+            with self.assertRaisesRegex(ValueError, "not restored"):
+                self.restore_bridge()
         self.assertFalse(self.current["restored"])
         self.mocks[1].return_value = NETWORK
         self.restore_bridge()

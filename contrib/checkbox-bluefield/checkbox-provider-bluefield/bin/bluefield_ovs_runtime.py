@@ -466,8 +466,29 @@ def restore(
             state["ovs"]
         ):
             raise ValueError("Original OVS configuration not restored")
+        guard(state, net, query)
         after = network.observation(query)
         state["restoration"] = after
+        original_links = {r["ifname"]: r for r in state["network"]["links"]}
+        current_links = {r["ifname"]: r for r in after["links"]}
+        mtu_changed = False
+        # Detaching an OVS/DOCA port can leave its physical MTU changed.
+        for member in physicals(state["config"]):
+            name = member["name"]
+            original = original_links[name]
+            current = current_links.get(name)
+            if not current or current["ifindex"] != original["ifindex"]:
+                raise ValueError(f"Physical interface {name} was replaced")
+            if current["mtu"] != original["mtu"]:
+                if current.get("master"):
+                    raise ValueError(f"Physical interface {name} is attached")
+                network.change(
+                    "link", "set", "dev", name, "mtu", str(original["mtu"])
+                )
+                mtu_changed = True
+        if mtu_changed:
+            after = network.observation(query)
+            state["restoration"] = after
         if network.comparable(after) != network.comparable(state["network"]):
             raise ValueError("Original network configuration not restored")
         guard(state, net, query)
