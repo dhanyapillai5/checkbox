@@ -1,0 +1,37 @@
+# Copyright 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-only
+unit: test plan
+id: bluefield-image-smoke
+name: BlueField image smoke
+description: |
+  Run single-DPU image checks.
+include:
+  - com.canonical.certification::disk/detect
+  - com.canonical.certification::memory/info
+  - com.canonical.certification::miscellanea/oops
+  - com.canonical.certification::miscellanea/oops_results.log
+  - services/no-failed-units
+  - logs/kernel-journal.txt
+  - logs/service-journal.txt
+  - cloud-init/completed
+  - network/deployment-config
+  - bluefield/doca/device-query
+  - services/required-state
+  - services/enablement
+  - ovs/initialization
+  - image/config-settings
+  - kernel/running-release
+  - kernel/boot-arguments
+  - packages/required-inventory
+  - packages/required-holds
+  - packages/expected-conflicts
+  - image/absent-files
+  - bluefield/image/release-marker
+  - modules/required-loaded
+  - pci/expected-bindings
+  - interfaces/expected-roles
+  - management/expected-interfaces
+  - bluefield/management/tmfifo-address-trial
+  - bluefield/sf/lifecycle
+bootstrap_include:
+  - com.canonical.certification::executable
