@@ -28,7 +28,25 @@ class OvsRecoveryTests(FailoverTests):
             patch.object(ovs.subprocess, "run", side_effect=self.bond_show)
         )
 
+        self.sleeps = []
+        self.failback_after = 0
+
+    def mutate(self, *args):
+        super().mutate(*args)
+        if args[4] == "up":
+            # OVS fails back to the primary after the updelay; emulate it
+            # after a number of polls.
+            self.pending_failback = self.failback_after
+
     def bond_show(self, *args, **kwargs):
+        if getattr(self, "pending_failback", None) is not None:
+            if self.pending_failback == 0:
+                self.links["test-bond"]["linkinfo"]["info_data"][
+                    "active_slave"
+                ] = "p0"
+                self.pending_failback = None
+            else:
+                self.pending_failback -= 1
         active = self.links["test-bond"]["linkinfo"]["info_data"][
             "active_slave"
         ]
@@ -51,7 +69,23 @@ class OvsRecoveryTests(FailoverTests):
             mutate=self.mutate,
             traffic_factory=lambda *_: self.traffic,
             clock=lambda: self.now,
+            sleep=self.sleeps.append,
         )
+
+    def test_final_probe_waits_for_failback_to_restored_member(self):
+        self.failback_after = 3
+        result = self.run_failover()
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual(len(self.sleeps), 3)
+        self.assertEqual(self.preflight.call_count, 2)
+
+    def test_member_never_active_again_fails_before_final_probe(self):
+        self.failback_after = ovs.SETTLE_POLLS + 5
+        with self.assertRaisesRegex(ValueError, "did not become active"):
+            self.run_failover()
+        self.assertEqual(len(self.sleeps), ovs.SETTLE_POLLS)
+        self.assertEqual(self.preflight.call_count, 1)
+        self.assertEqual(self.state["failover"]["status"], "failed")
 
 
 class BondObservationTests(unittest.TestCase):

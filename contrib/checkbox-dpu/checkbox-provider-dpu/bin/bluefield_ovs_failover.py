@@ -14,23 +14,41 @@ import signal
 import stat
 import subprocess
 import sys
+import time
 
 import bluefield_network_failover as recovery
 import bluefield_network_runtime as network
 import bluefield_ovs_mtu as mtu
 import bluefield_ovs_runtime as runtime
 
+# Polls (1 s apart) for the restored member to become active again: the bond
+# updelay plus slack for OVS to notice the link.
+SETTLE_POLLS = runtime.BOND_UPDELAY_MS // 1000 + 30
+
 
 class Backend:
-    def __init__(self, state, query, mutate, net):
+    def __init__(self, state, query, mutate, net, sleep=time.sleep):
         self.state, self.query, self.mutate, self.net = (
             state,
             query,
             mutate,
             net,
         )
+        self.sleep = sleep
+        self.restored = None
 
     def probe(self):
+        # After restore, probe only once OVS has failed back to the member so
+        # the check covers the restored path, not the backup.
+        if self.restored is not None:
+            for _ in range(SETTLE_POLLS):
+                if self.active()[0] == self.restored:
+                    break
+                self.sleep(1)
+            else:
+                raise ValueError(
+                    "Restored OVS member did not become active again"
+                )
         mtu.probe(self.state, query=self.query, net=self.net)
 
     def active(self):
@@ -79,6 +97,7 @@ class Backend:
         }
         if "UP" not in links[name]["flags"]:
             raise ValueError("OVS member admin state not restored")
+        self.restored = name
 
 
 def failover(
@@ -88,11 +107,12 @@ def failover(
     query=runtime.trial.collect,
     mutate=network.change,
     net=Path("/sys/class/net"),
+    sleep=time.sleep,
     **kwargs
 ):
     if "bond" not in state["config"]:
         raise ValueError("OVS failover requires an OVS-managed bond")
-    backend = Backend(state, query, mutate, net)
+    backend = Backend(state, query, mutate, net, sleep)
     return recovery.failover(
         state,
         state["endpoint"]["config"]["peer_ip"],

@@ -131,6 +131,7 @@ class BondTests(unittest.TestCase):
         runtime.setup(self.current, lambda s: None, query=self.query)
         self.assertIn("add-bond", self.commands[0])
         self.assertIn("bond_mode=active-backup", self.commands[0])
+        self.assertIn("bond_updelay=30000", self.commands[0])
         self.assertEqual(self.commands[0].count("type=doca"), 2)
         self.assertIn("tag=123", self.commands[0])
         runtime.restore(self.current, lambda s: None, query=self.query)

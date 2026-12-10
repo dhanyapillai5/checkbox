@@ -4,10 +4,12 @@ id: bluefield/ovs/runtime-failover
 summary: Recover OVS active-backup traffic after active member down
 description: |
   Run continuous echoes, bring the active physical member down, require backup
-  recovery within the configured limit, then restore the physical member.
+  recovery within the configured limit, then restore the physical member and
+  wait for the bond to fail back to it (after the bond updelay) before a final
+  full-MTU check.
 plugin: shell
 user: root
-estimated_duration: 60
+estimated_duration: 120
 imports:
   - from com.canonical.certification import executable
 requires:

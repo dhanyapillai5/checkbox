@@ -326,6 +326,9 @@ def references(value):
     )
 
 
+BOND_UPDELAY_MS = 30000
+
+
 def owned(state):
     """Reject foreign attachments and drift before deleting any OVS object."""
     current = ovs.snapshot()
@@ -574,6 +577,9 @@ def setup(
                 "Port",
                 config["bond"],
                 "bond_mode=active-backup",
+                # A DOCA member can report link up before it forwards; delay
+                # failback to it (measured blackout up to ~15 s).
+                "bond_updelay=" + str(BOND_UPDELAY_MS),
                 "other_config:bond-primary=" + config["primary"],
                 marker,
             ]
