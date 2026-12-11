@@ -1,0 +1,7 @@
+# Copyright 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-only
+id: bluefield-ovs-doca-active
+unit: test plan
+name: DOCA Open vSwitch is the active Open vSwitch
+include:
+  - bluefield/ovs/doca-active
