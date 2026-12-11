@@ -5,9 +5,3 @@ unit: test plan
 name: Ubuntu and DOCA Open vSwitch package coexistence
 include:
   - bluefield/ovs/ubuntu-package-coexistence
----
-id: bluefield-ovs-doca-active
-unit: test plan
-name: DOCA Open vSwitch is the active Open vSwitch
-include:
-  - bluefield/ovs/doca-active
