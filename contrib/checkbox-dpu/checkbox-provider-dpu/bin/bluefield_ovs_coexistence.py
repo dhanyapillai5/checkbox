@@ -2,8 +2,15 @@
 # Copyright 2026 Canonical Ltd.
 # SPDX-License-Identifier: GPL-3.0-only
 
-"""Install Ubuntu OVS without replacing the deployed DOCA stack."""
+"""Install Ubuntu OVS without replacing the deployed DOCA stack.
 
+``install`` adds Ubuntu openvswitch-switch only if APT changes nothing that is
+already installed, and requires the running DOCA daemons and their on-disk
+files to stay DOCA-owned. ``verify`` checks that DOCA OVS is still the active
+OVS, for example after the caller restarts the service.
+"""
+
+import argparse
 from hashlib import file_digest
 import json
 import os
@@ -14,6 +21,8 @@ from dpu_ovs_init import canonical, snapshot
 
 PACKAGE = "openvswitch-switch"
 DOCA = {"doca-openvswitch-common", "doca-openvswitch-switch"}
+DOCA_OWNER = "doca-openvswitch-"
+DAEMONS = ("ovsdb-server", "ovs-vswitchd")
 APT = ("apt-get", "--no-install-recommends", "--no-remove", "--no-upgrade")
 
 
@@ -114,6 +123,81 @@ def ovs_state():
     return state, checksum
 
 
+def owner(path):
+    """Return the single package that installed path (usrmerge-aware)."""
+    candidates = [path]
+    if path.startswith("/usr/"):
+        candidates.append(path[len("/usr") :])
+    for candidate in candidates:
+        try:
+            output = run("dpkg-query", "-S", candidate)
+        except subprocess.CalledProcessError:
+            continue
+        owners = set()
+        for line in output.splitlines():
+            names, _, listed = line.rpartition(": ")
+            if listed == candidate and not line.startswith("diversion "):
+                owners.update(
+                    name.strip().split(":", 1)[0] for name in names.split(",")
+                )
+        if len(owners) == 1:
+            return owners.pop()
+        raise ValueError(f"{path} must have exactly one package owner")
+    raise ValueError(f"{path} is not owned by an installed package")
+
+
+def digest(path):
+    with open(path, "rb") as source:
+        return file_digest(source, "sha256").hexdigest()
+
+
+def daemon_files():
+    """Bind each running OVS daemon and unit to its on-disk package owner.
+
+    A package that replaces the daemon files leaves the old process running,
+    so compare the running executable with the file a restart would load.
+    """
+    files = {}
+    for daemon in DAEMONS:
+        unit = daemon + ".service"
+        pid = run(
+            "systemctl", "show", "-p", "MainPID", "--value", unit
+        ).strip()
+        if not pid.isdecimal() or int(pid) < 2:
+            raise ValueError(f"{daemon} PID is unavailable")
+        executable = f"/proc/{pid}/exe"
+        path = os.readlink(executable)
+        if not path.startswith("/") or path.endswith(" (deleted)"):
+            raise ValueError(f"Running {daemon} was replaced on disk")
+        running = digest(executable)
+        if digest(path) != running:
+            raise ValueError(f"{daemon} on disk differs from the running one")
+        fragment = run(
+            "systemctl", "show", "-p", "FragmentPath", "--value", unit
+        ).strip()
+        if not fragment.startswith("/"):
+            raise ValueError(f"{unit} has no unit file")
+        files[daemon] = {
+            "path": path,
+            "sha256": running,
+            "owner": owner(path),
+            "unit": fragment,
+            "unit_owner": owner(fragment),
+        }
+    foreign = sorted(
+        name
+        for row in files.values()
+        for name in (row["owner"], row["unit_owner"])
+        if not name.startswith(DOCA_OWNER)
+    )
+    if foreign:
+        raise ValueError(
+            "OVS daemons or units are not owned by DOCA packages: "
+            + ", ".join(foreign)
+        )
+    return files
+
+
 def check():
     before = inventory()
     if PACKAGE in before or not DOCA <= before.keys():
@@ -121,6 +205,7 @@ def check():
             "Require a DOCA OVS baseline without Ubuntu openvswitch-switch"
         )
     original_ovs, original_daemon = ovs_state()
+    original_files = daemon_files()
     run("apt-get", "check")
     run("apt-get", "-o", "APT::Update::Error-Mode=any", "update", timeout=120)
     plan = run(*APT, "--simulate", "install", PACKAGE)
@@ -167,6 +252,9 @@ def check():
         raise ValueError(
             "Installation changed the original OVS configuration or daemon"
         )
+    observed_files = daemon_files()
+    if observed_files != original_files:
+        raise ValueError("Installation replaced DOCA OVS files on disk")
     print(
         "Ubuntu OVS coexistence evidence: "
         + json.dumps(
@@ -174,11 +262,47 @@ def check():
                 "added": added,
                 "doca": {name: after[name] for name in sorted(DOCA)},
                 "daemon_sha256": observed_daemon,
+                "files": observed_files,
             },
             sort_keys=True,
         )
     )
 
 
+def verify():
+    """Require DOCA OVS to be the active OVS, e.g. after a service restart."""
+    packages = inventory()
+    if not DOCA <= packages.keys():
+        raise ValueError("DOCA OVS packages are not installed")
+    state, checksum = ovs_state()
+    other_config = next(iter(state["Open_vSwitch"].values()))["other_config"]
+    if other_config.get("default-datapath-type") != "netdev":
+        raise ValueError("Running OVS does not default to the netdev datapath")
+    files = daemon_files()
+    if files["ovs-vswitchd"]["sha256"] != checksum:
+        raise ValueError("OVS daemon changed during verification")
+    print(
+        "DOCA OVS active evidence: "
+        + json.dumps(
+            {
+                "doca": {name: packages[name] for name in sorted(DOCA)},
+                "ubuntu_openvswitch_switch": packages.get(PACKAGE),
+                "files": files,
+            },
+            sort_keys=True,
+        )
+    )
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("install", "verify"))
+    action = parser.parse_args(argv).action
+    if action == "install":
+        check()
+    else:
+        verify()
+
+
 if __name__ == "__main__":
-    check()
+    main()

@@ -2,6 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
 id: bluefield-ovs-coexistence
 unit: test plan
-name: Ubuntu and DOCA Open vSwitch coexistence
+name: Ubuntu and DOCA Open vSwitch package coexistence
 include:
-  - bluefield/ovs/ubuntu-coexistence
+  - bluefield/ovs/ubuntu-package-coexistence
+---
+id: bluefield-ovs-doca-active
+unit: test plan
+name: DOCA Open vSwitch is the active Open vSwitch
+include:
+  - bluefield/ovs/doca-active

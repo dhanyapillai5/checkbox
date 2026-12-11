@@ -1,18 +1,26 @@
 # Copyright 2026 Canonical Ltd.
 # SPDX-License-Identifier: GPL-3.0-only
-id: bluefield/ovs/ubuntu-coexistence
-summary: Verify Ubuntu and DOCA Open vSwitch coexistence with a Netplan bridge
-description: |
+id: bluefield/ovs/ubuntu-package-coexistence
+summary: Install Ubuntu Open vSwitch alongside DOCA Open vSwitch
+purpose: |
   Run only on a disposable deployed image. Install Ubuntu openvswitch-switch
-  after checking the proposed transaction and verify the existing packages,
-  OVS configuration and running daemon. Apply a temporary Netplan OVS bridge
-  on a reviewed test link, verify tagged connectivity and restore networking.
-  The package additions are retained; release or redeploy the DUT after use.
+  after checking that APT removes, upgrades or replaces nothing already
+  installed. Require the existing OVS configuration, the running daemons and
+  the daemon and unit files on disk to stay unchanged and DOCA-owned. The
+  package additions are retained; release or redeploy the DUT after use.
 plugin: shell
 user: root
-estimated_duration: 480
-environ:
-  - BLUEFIELD_NETPLAN_OVS_CONFIG
-command: |
-  : "${BLUEFIELD_NETPLAN_OVS_CONFIG:?Supply the reviewed test link configuration}"
-  exec python3 "${PLAINBOX_PROVIDER_UNITS:?Missing provider units}/../bin/bluefield_netplan_ovs.py" "$BLUEFIELD_NETPLAN_OVS_CONFIG"
+estimated_duration: 300
+command: bluefield_ovs_coexistence.py install
+---
+id: bluefield/ovs/doca-active
+summary: Verify DOCA Open vSwitch is the active Open vSwitch
+purpose: |
+  Require both OVS services to be active with DOCA initialization and the
+  netdev default datapath, and the running daemons to match their on-disk
+  files owned by DOCA packages. Run after the caller restarts OVS to show a
+  restart still loads DOCA OVS. Changes nothing.
+plugin: shell
+user: root
+estimated_duration: 30
+command: bluefield_ovs_coexistence.py verify
