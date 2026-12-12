@@ -20,6 +20,29 @@ PLAN = (
 ADDED = {"openvswitch-common": "3.6", "openvswitch-switch": "3.6"}
 
 
+class InventoryTests(unittest.TestCase):
+    def test_uses_apt_names_for_native_multi_arch_packages(self):
+        listing = (
+            "libxdp1:arm64\tinstalled\t1.4.2\n"
+            "libc6:armhf\tinstalled\t2.39\n"
+            "openvswitch-switch\tinstalled\t3.3.9\n"
+            "removed-package\tconfig-files\t1.0\n"
+        )
+
+        def command(*args, **kwargs):
+            return "arm64\n" if "--print-architecture" in args else listing
+
+        with patch.object(ovs, "run", side_effect=command):
+            self.assertEqual(
+                ovs.inventory(),
+                {
+                    "libxdp1": "1.4.2",
+                    "libc6:armhf": "2.39",
+                    "openvswitch-switch": "3.3.9",
+                },
+            )
+
+
 class CoexistenceTests(unittest.TestCase):
     def execute(
         self, plan=PLAN, after=None, daemon="original", install_error=None

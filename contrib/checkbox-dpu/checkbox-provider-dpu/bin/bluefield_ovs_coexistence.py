@@ -34,6 +34,9 @@ def run(*args, timeout=30, log_stdout=True):
 
 
 def inventory():
+    # ${binary:Package} qualifies Multi-Arch: same packages with the native
+    # architecture, but APT simulation does not; use APT's naming.
+    native = ":" + run("dpkg", "--print-architecture").strip()
     output = run(
         "dpkg-query",
         "-W",
@@ -43,6 +46,7 @@ def inventory():
     packages = {}
     for line in output.splitlines():
         name, status, version = line.split("\t")
+        name = name.removesuffix(native)
         if status == "installed":
             if not version or name in packages:
                 raise ValueError("Invalid installed package inventory")
@@ -64,12 +68,7 @@ def additions(plan, before):
         if not match:
             raise ValueError("APT proposed a replacement or an unknown action")
         name, version = match.groups()
-        # dpkg may omit a native architecture suffix in ${binary:Package}.
-        if (
-            name in before
-            or name.split(":", 1)[0] in before
-            or name in expected
-        ):
+        if name in before or name in expected:
             raise ValueError(f"APT would change installed package {name}")
         if name.startswith(("linux-", "doca-", "mlnx-", "mlxbf-", "libdoca")):
             raise ValueError(
