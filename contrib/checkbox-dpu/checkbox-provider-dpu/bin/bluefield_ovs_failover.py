@@ -9,7 +9,6 @@ import fcntl
 import json
 import os
 from pathlib import Path
-import re
 import signal
 import stat
 import subprocess
@@ -22,7 +21,7 @@ import bluefield_ovs_mtu as mtu
 import bluefield_ovs_runtime as runtime
 
 # Polls (1 s apart) for the restored member to become active again: the bond
-# updelay plus slack for OVS to notice the link.
+# kernel bond updelay plus slack for the link monitor.
 SETTLE_POLLS = runtime.BOND_UPDELAY_MS // 1000 + 30
 
 
@@ -56,35 +55,21 @@ class Backend:
         if not runtime.owned(self.state):
             raise ValueError("OVS bond ownership missing")
         config = self.state["config"]
-        result = subprocess.run(
-            ["ovs-appctl", "-t", "ovs-vswitchd", "bond/show", config["bond"]],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=True,
-            env=dict(os.environ, LC_ALL="C"),
-        )
-        if not re.search(
-            r"^bond_mode:\s*active-backup\s*$", result.stdout, re.M
-        ):
-            raise ValueError("OVS bond is not active-backup")
-        # OVS reports a per-member block followed by an indented active marker
-        # ("slave" in older releases, "member" in current versions).
-        active = re.findall(
-            r"^(?:member|slave) (\S+): enabled\n"
-            r"[ \t]+active (?:member|slave)[ \t]*$",
-            result.stdout,
-            re.M,
-        )
+        # The bond is a kernel bond (hardware LAG) attached to OVS as one
+        # DOCA port, so the kernel reports the active member.
+        row = runtime.kernel_bond(self.state, self.query)
+        if row is None:
+            raise ValueError("Kernel bond missing")
+        active = row["linkinfo"]["info_data"].get("active_slave")
         names = {m["name"] for m in config["members"]}
-        if len(active) > 1 or (active and active[0] not in names):
-            raise ValueError("Require one recognised OVS active member")
+        if active is not None and active not in names:
+            raise ValueError("Require one recognised bond active member")
         links = {
             r["ifname"]: r for r in self.query("-d", "-j", "link", "show")
         }
         if not names <= links.keys():
             raise ValueError("OVS physical member missing")
-        return active[0] if active else None, links
+        return active, links
 
     def restore_member(self, name):
         # No usable active member is required to restore the faulted member.

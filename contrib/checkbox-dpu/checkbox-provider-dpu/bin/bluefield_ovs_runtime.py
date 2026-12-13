@@ -235,10 +235,17 @@ def object_names(config):
 
 
 def ports(config):
-    """Bridge port names and the interfaces each port holds."""
+    """Bridge port names and the interfaces each port holds.
+
+    A bond is a kernel bond over the physical members (hardware LAG),
+    attached to OVS as one DOCA port, as NVIDIA documents for BlueField.
+    """
     members = [m["name"] for m in physicals(config)]
     result = {config["bridge"]: [config["bridge"]]}
-    result[config.get("bond", members[0])] = members
+    if "bond" in config:
+        result[config["bond"]] = [config["bond"]]
+    else:
+        result[members[0]] = members
     if "representor" in config:
         result[config["representor"]] = [config["representor"]]
     return result
@@ -329,13 +336,126 @@ def references(value):
 BOND_UPDELAY_MS = 30000
 
 
+def options(config, name):
+    """OVS interface options for a run-owned port."""
+    if name == config.get("bond"):
+        return {"dpdk-lsc-interrupt": "true"}
+    return {}
+
+
+def kernel_bond(state, query):
+    """Return the run-owned kernel bond link, or None if it is absent."""
+    config = state["config"]
+    bond = config["bond"]
+    members = {m["name"] for m in physicals(config)}
+    links = {r["ifname"]: r for r in query("-d", "-j", "link", "show")}
+    if any(
+        r.get("master") == bond and name not in members
+        for name, r in links.items()
+    ):
+        raise ValueError("Foreign attachment to temporary kernel bond")
+    row = links.get(bond)
+    if row is None:
+        return None
+    info = row.get("linkinfo", {})
+    expected = state["kernel_bond"].get("ifindex", row["ifindex"])
+    if (
+        info.get("info_kind") != "bond"
+        or info.get("info_data", {}).get("mode") != "active-backup"
+        or row["ifindex"] != expected
+        or row.get("master")
+    ):
+        raise ValueError("Temporary kernel bond ownership changed")
+    return row
+
+
+def create_bond(state, persist, query):
+    """Create the kernel active-backup bond; journal each step first."""
+    config = state["config"]
+    bond = config["bond"]
+    state["kernel_bond"] = {"members": [], "restored": False}
+    persist(state)
+    network.change(
+        "link",
+        "add",
+        "name",
+        bond,
+        "type",
+        "bond",
+        "mode",
+        "active-backup",
+        "miimon",
+        "100",
+    )
+    row = kernel_bond(state, query)
+    if row is None:
+        raise ValueError("Kernel bond missing after creation")
+    state["kernel_bond"]["ifindex"] = row["ifindex"]
+    persist(state)
+    primary = next(
+        m["mac"] for m in physicals(config) if m["name"] == config["primary"]
+    )
+    network.change("link", "set", "dev", bond, "addrgenmode", "none")
+    network.change("link", "set", "dev", bond, "address", primary)
+    for member in physicals(config):
+        name = member["name"]
+        state["kernel_bond"]["members"].append(name)
+        persist(state)
+        network.change("link", "set", "dev", name, "down")
+        network.change("link", "set", "dev", name, "master", bond)
+        network.change("link", "set", "dev", name, "up")
+    # Set after enslaving: an updelay at enslave time delays the first
+    # member too. It delays failback to a DOCA member that reports link up
+    # before it forwards.
+    network.change(
+        "link",
+        "set",
+        "dev",
+        bond,
+        "type",
+        "bond",
+        "primary",
+        config["primary"],
+        "updelay",
+        str(BOND_UPDELAY_MS),
+    )
+    network.change("link", "set", "dev", bond, "up")
+    links = {r["ifname"]: r for r in query("-d", "-j", "link", "show")}
+    info = kernel_bond(state, query)["linkinfo"]["info_data"]
+    if (
+        any(links[m["name"]].get("master") != bond for m in physicals(config))
+        or info.get("primary") != config["primary"]
+    ):
+        raise ValueError("Kernel bond membership or primary differs")
+
+
+def delete_bond(state, persist, query):
+    """Delete the run-owned kernel bond and return members to capture."""
+    journal = state.get("kernel_bond")
+    if journal is None or journal.get("restored"):
+        return
+    bond = state["config"]["bond"]
+    if kernel_bond(state, query) is not None:
+        network.change("link", "delete", "dev", bond)
+    if kernel_bond(state, query) is not None:
+        raise ValueError("Temporary kernel bond still present")
+    original = {r["ifname"]: r for r in state["network"]["links"]}
+    for name in journal["members"]:
+        row = original[name]
+        network.change("link", "set", "dev", name, "down")
+        network.change("link", "set", "dev", name, "address", row["address"])
+        network.change("link", "set", "dev", name, "mtu", str(row["mtu"]))
+        if "UP" in row.get("flags", []):
+            network.change("link", "set", "dev", name, "up")
+    journal["restored"] = True
+    persist(state)
+
+
 def owned(state):
     """Reject foreign attachments and drift before deleting any OVS object."""
     current = ovs.snapshot()
     config = state["config"]
     bridge = config["bridge"]
-    members = [m["name"] for m in physicals(config)]
-    uplink = config.get("bond", members[0])
     owned_ports = ports(config)
     tagged = {bridge, config.get("representor")}
     marker = {"checkbox-owner": state["owner"]}
@@ -354,21 +474,11 @@ def owned(state):
             port = current["Port"].get(name, {})
             if (
                 port.get("external_ids") != marker
-                or port.get("bond_mode")
-                != (
-                    "active-backup"
-                    if "bond" in config and name == uplink
-                    else []
-                )
+                or port.get("bond_mode") != []
                 or port.get("tag")
                 != (config.get("vlan_id", []) if name in tagged else [])
                 or port.get("trunks") != []
-                or port.get("other_config", {})
-                != (
-                    {"bond-primary": config["primary"]}
-                    if "bond" in config and name == uplink
-                    else {}
-                )
+                or port.get("other_config", {}) != {}
                 or references(port.get("interfaces", []))
                 != {
                     current["Interface"].get(n, {}).get("_uuid") for n in names
@@ -383,7 +493,7 @@ def owned(state):
                     interface.get("external_ids") != marker
                     or interface.get("type")
                     != ("internal" if n == bridge else "doca")
-                    or interface.get("options") != {}
+                    or interface.get("options") != options(config, n)
                 ):
                     raise ValueError(
                         "Temporary port ownership/configuration changed"
@@ -462,6 +572,7 @@ def restore(
             ovs.query("--if-exists", "del-br", state["config"]["bridge"])
         if owned(state):
             raise ValueError("Temporary OVS bridge still present")
+        delete_bond(state, persist, query)
         if state.get("hw_offload_set"):
             set_offload(state, persist, False, restart)
         state["ovs_restoration"] = ovs.snapshot()
@@ -537,6 +648,9 @@ def setup(
         if state.get("hw_offload_change"):
             set_offload(state, persist, True, restart)
             guard(state, net, query)
+        if "bond" in config:
+            create_bond(state, persist, query)
+            guard(state, net, query)
         # One atomic transaction: a timeout can commit, hence the saved intent
         # and unconditional ownership-checked restore in the failure path.
         command = [
@@ -565,37 +679,19 @@ def setup(
             "type=internal",
             marker,
         ]
-        if "bond" in config:
-            command += [
-                "--",
-                "add-bond",
-                bridge,
-                config["bond"],
-                *members,
-                "--",
-                "set",
-                "Port",
-                config["bond"],
-                "bond_mode=active-backup",
-                # A DOCA member can report link up before it forwards; delay
-                # failback to it (measured blackout up to ~15 s).
-                "bond_updelay=" + str(BOND_UPDELAY_MS),
-                "other_config:bond-primary=" + config["primary"],
-                marker,
-            ]
-        else:
-            command += [
-                "--",
-                "add-port",
-                bridge,
-                members[0],
-                "--",
-                "set",
-                "Port",
-                members[0],
-                marker,
-            ]
-        doca = list(members)
+        uplink = config.get("bond", members[0])
+        command += [
+            "--",
+            "add-port",
+            bridge,
+            uplink,
+            "--",
+            "set",
+            "Port",
+            uplink,
+            marker,
+        ]
+        doca = [uplink]
         if "representor" in config:
             representor = config["representor"]
             doca.append(representor)
@@ -617,6 +713,10 @@ def setup(
             ]
         for member in doca:
             command += ["--", "set", "Interface", member, "type=doca", marker]
+            command += [
+                "options:" + k + "=" + v
+                for k, v in options(config, member).items()
+            ]
         ovs.query(*command)
         if not owned(state):
             raise ValueError("Temporary bridge missing after creation")

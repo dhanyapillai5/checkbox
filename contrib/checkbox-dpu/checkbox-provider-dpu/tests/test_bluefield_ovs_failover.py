@@ -3,7 +3,6 @@
 """Use the recovery failure matrix against the OVS backend."""
 
 from unittest.mock import patch
-import subprocess
 import unittest
 
 from test_bluefield_network_failover import FailoverTests
@@ -25,7 +24,9 @@ class OvsRecoveryTests(FailoverTests):
             patch.object(ovs.runtime, "owned", return_value=True)
         )
         self.enterContext(
-            patch.object(ovs.subprocess, "run", side_effect=self.bond_show)
+            patch.object(
+                ovs.runtime, "kernel_bond", side_effect=self.kernel_bond
+            )
         )
 
         self.sleeps = []
@@ -34,11 +35,11 @@ class OvsRecoveryTests(FailoverTests):
     def mutate(self, *args):
         super().mutate(*args)
         if args[4] == "up":
-            # OVS fails back to the primary after the updelay; emulate it
+            # The bond fails back to the primary after the updelay; emulate it
             # after a number of polls.
             self.pending_failback = self.failback_after
 
-    def bond_show(self, *args, **kwargs):
+    def kernel_bond(self, state, query):
         if getattr(self, "pending_failback", None) is not None:
             if self.pending_failback == 0:
                 self.links["test-bond"]["linkinfo"]["info_data"][
@@ -47,16 +48,7 @@ class OvsRecoveryTests(FailoverTests):
                 self.pending_failback = None
             else:
                 self.pending_failback -= 1
-        active = self.links["test-bond"]["linkinfo"]["info_data"][
-            "active_slave"
-        ]
-        return subprocess.CompletedProcess(
-            args,
-            0,
-            stdout="bond_mode: active-backup\nslave "
-            + active
-            + ": enabled\n  active slave\n",
-        )
+        return self.links["test-bond"]
 
     def run_failover(self, maximum=2):
         return ovs.failover(
@@ -89,27 +81,20 @@ class OvsRecoveryTests(FailoverTests):
 
 
 class BondObservationTests(unittest.TestCase):
-    def test_unrecognised_active_or_mode_is_rejected(self):
+    def test_unrecognised_or_missing_kernel_bond_is_rejected(self):
         state = {
             "config": {
                 "bond": "bf-bond",
                 "members": [{"name": "p0"}, {"name": "p1"}],
             }
         }
+        foreign = {"linkinfo": {"info_data": {"active_slave": "foreign"}}}
         with patch.object(ovs.runtime, "guard"), patch.object(
             ovs.runtime, "owned", return_value=True
         ):
-            for text in (
-                "bond_mode: balance-slb\nslave p0: enabled\n  active slave\n",
-                "bond_mode: active-backup\nmember foreign: enabled\n"
-                "  active member\n",
-            ):
+            for row in (foreign, None):
                 with patch.object(
-                    ovs.subprocess,
-                    "run",
-                    return_value=subprocess.CompletedProcess(
-                        [], 0, stdout=text
-                    ),
+                    ovs.runtime, "kernel_bond", return_value=row
                 ):
                     with self.assertRaises(ValueError):
                         ovs.Backend(state, lambda *a: [], None, None).active()

@@ -40,17 +40,15 @@ def database():
     ]
     result["Port"]["bf-test"]["tag"] = 123
     port = result["Port"].pop("p0")
-    port.update(
-        name="bf-bond",
-        _uuid="bond-id",
-        bond_mode="active-backup",
-        other_config={"bond-primary": "p0"},
-        interfaces=[["uuid", "if-physical"], ["uuid", "if-second"]],
-    )
+    port.update(name="bf-bond", _uuid="bond-id", interfaces="if-bond")
     result["Port"]["bf-bond"] = port
-    second = copy.deepcopy(result["Interface"]["p0"])
-    second.update(name="p1", _uuid="if-second")
-    result["Interface"]["p1"] = second
+    interface = result["Interface"].pop("p0")
+    interface.update(
+        name="bf-bond",
+        _uuid="if-bond",
+        options={"dpdk-lsc-interrupt": "true"},
+    )
+    result["Interface"]["bf-bond"] = interface
     return result
 
 
@@ -100,9 +98,40 @@ class BondTests(unittest.TestCase):
         self.enterContext(
             patch.object(runtime.ovs, "rows", side_effect=self.rows)
         )
+        self.enterContext(
+            patch.object(runtime.network, "change", side_effect=self.ip)
+        )
+        self.ips = []
+        self.kernel = None
+
+    def ip(self, *args):
+        """Model the kernel bond and its member attachments."""
+        self.ips.append(args)
+        if args[:2] == ("link", "add"):
+            self.kernel = {
+                "ifname": "bf-bond",
+                "ifindex": 9,
+                "linkinfo": {
+                    "info_kind": "bond",
+                    "info_data": {"mode": "active-backup"},
+                },
+            }
+        elif args[:2] == ("link", "delete"):
+            self.kernel = None
+            for row in self.network["links"]:
+                row.pop("master", None)
+        elif args[4:5] == ("master",):
+            row = next(
+                r for r in self.network["links"] if r["ifname"] == args[3]
+            )
+            row["master"] = "bf-bond"
+        elif "primary" in args:
+            self.kernel["linkinfo"]["info_data"]["primary"] = args[7]
 
     def query(self, *args):
-        return [{"dev": "oob"}] if "route" in args else self.network["links"]
+        if "route" in args:
+            return [{"dev": "oob"}]
+        return self.network["links"] + ([self.kernel] if self.kernel else [])
 
     def rows(self, table, columns):
         if table == "Bridge":
@@ -113,7 +142,7 @@ class BondTests(unittest.TestCase):
                 "ofport": i + 1,
                 "error": [],
             }
-            for i, n in enumerate(("bf-test", "p0", "p1"))
+            for i, n in enumerate(("bf-test", "bf-bond"))
         }
 
     def command(self, *args):
@@ -126,16 +155,39 @@ class BondTests(unittest.TestCase):
             self.assertEqual(args, ("--if-exists", "del-br", "bf-test"))
             self.db = copy.deepcopy(BASE)
 
-    def test_atomic_bond_has_doca_members_vlan_and_verified_restore(self):
+    def test_kernel_bond_is_one_doca_port_with_verified_restore(self):
         runtime.validate(self.current["config"])
         runtime.setup(self.current, lambda s: None, query=self.query)
-        self.assertIn("add-bond", self.commands[0])
-        self.assertIn("bond_mode=active-backup", self.commands[0])
-        self.assertIn("bond_updelay=30000", self.commands[0])
-        self.assertEqual(self.commands[0].count("type=doca"), 2)
-        self.assertIn("tag=123", self.commands[0])
+        add = self.commands[0]
+        self.assertNotIn("add-bond", add)
+        self.assertIn("bf-bond", add)
+        self.assertNotIn("p0", add)
+        self.assertNotIn("p1", add)
+        self.assertEqual(add.count("type=doca"), 1)
+        self.assertIn("options:dpdk-lsc-interrupt=true", add)
+        self.assertIn("tag=123", add)
+        self.assertIn(
+            ("link", "set", "dev", "p1", "master", "bf-bond"), self.ips
+        )
+        self.assertIn("30000", self.ips[-2])
+        self.assertEqual(self.current["kernel_bond"]["ifindex"], 9)
         runtime.restore(self.current, lambda s: None, query=self.query)
         self.assertTrue(self.current["restored"])
+        self.assertIsNone(self.kernel)
+        self.assertIn(
+            ("link", "set", "dev", "p1", "address", "00:11:22:33:44:56"),
+            self.ips,
+        )
+        count = len(self.ips)
+        runtime.restore(self.current, lambda s: None, query=self.query)
+        self.assertEqual(len(self.ips), count)
+
+    def test_foreign_kernel_bond_member_blocks_restore(self):
+        runtime.setup(self.current, lambda s: None, query=self.query)
+        self.network["links"].append({"ifname": "x", "master": "bf-bond"})
+        with self.assertRaisesRegex(ValueError, "Foreign attachment"):
+            runtime.restore(self.current, lambda s: None, query=self.query)
+        self.assertIsNotNone(self.kernel)
 
     def test_uncertain_commit_still_restores_whole_bond(self):
         self.failure = subprocess.TimeoutExpired("ovs-vsctl", 20)
@@ -146,7 +198,8 @@ class BondTests(unittest.TestCase):
 
     def test_foreign_member_vlan_or_bond_mode_blocks_deletion(self):
         for table, name, key, value in (
-            ("Interface", "p1", "external_ids", {}),
+            ("Interface", "bf-bond", "external_ids", {}),
+            ("Interface", "bf-bond", "options", {}),
             ("Port", "bf-bond", "bond_mode", "balance-slb"),
             ("Port", "bf-test", "tag", 124),
             ("Port", "bf-bond", "interfaces", "foreign"),
