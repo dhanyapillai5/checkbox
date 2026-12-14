@@ -369,7 +369,14 @@ def kernel_bond(state, query):
     return row
 
 
-def create_bond(state, persist, query):
+def create_bond(
+    state,
+    persist,
+    query,
+    infiniband=Path("/sys/class/infiniband"),
+    sleep=time.sleep,
+    attempts=15,
+):
     """Create the kernel active-backup bond; journal each step first."""
     config = state["config"]
     bond = config["bond"]
@@ -427,6 +434,18 @@ def create_bond(state, persist, query):
         or info.get("primary") != config["primary"]
     ):
         raise ValueError("Kernel bond membership or primary differs")
+    devices = []
+    for _ in range(attempts):
+        devices = (
+            sorted(p.name for p in infiniband.iterdir())
+            if infiniband.is_dir()
+            else []
+        )
+        if any("bond" in name for name in devices):
+            break
+        sleep(1)
+    state["kernel_bond"]["infiniband"] = devices
+    persist(state)
 
 
 def delete_bond(state, persist, query):
@@ -650,6 +669,7 @@ def setup(
             guard(state, net, query)
         if "bond" in config:
             create_bond(state, persist, query)
+            restart()
             guard(state, net, query)
         # One atomic transaction: a timeout can commit, hence the saved intent
         # and unconditional ownership-checked restore in the failure path.

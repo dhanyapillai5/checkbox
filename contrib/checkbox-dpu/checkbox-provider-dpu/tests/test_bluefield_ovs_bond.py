@@ -3,6 +3,7 @@
 """OVS bond transactions, ownership and interrupted cleanup without devices."""
 
 import copy
+from pathlib import Path
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -101,8 +102,13 @@ class BondTests(unittest.TestCase):
         self.enterContext(
             patch.object(runtime.network, "change", side_effect=self.ip)
         )
+        self.enterContext(patch.object(runtime.time, "sleep"))
+        self.restarts = 0
         self.ips = []
         self.kernel = None
+
+    def restart(self):
+        self.restarts += 1
 
     def ip(self, *args):
         """Model the kernel bond and its member attachments."""
@@ -157,7 +163,13 @@ class BondTests(unittest.TestCase):
 
     def test_kernel_bond_is_one_doca_port_with_verified_restore(self):
         runtime.validate(self.current["config"])
-        runtime.setup(self.current, lambda s: None, query=self.query)
+        runtime.setup(
+            self.current,
+            lambda s: None,
+            query=self.query,
+            restart=self.restart,
+        )
+        self.assertEqual(self.restarts, 1)
         add = self.commands[0]
         self.assertNotIn("add-bond", add)
         self.assertIn("bf-bond", add)
@@ -171,7 +183,13 @@ class BondTests(unittest.TestCase):
         )
         self.assertIn("30000", self.ips[-2])
         self.assertEqual(self.current["kernel_bond"]["ifindex"], 9)
-        runtime.restore(self.current, lambda s: None, query=self.query)
+        self.assertIn("infiniband", self.current["kernel_bond"])
+        runtime.restore(
+            self.current,
+            lambda s: None,
+            query=self.query,
+            restart=self.restart,
+        )
         self.assertTrue(self.current["restored"])
         self.assertIsNone(self.kernel)
         self.assertIn(
@@ -179,20 +197,40 @@ class BondTests(unittest.TestCase):
             self.ips,
         )
         count = len(self.ips)
-        runtime.restore(self.current, lambda s: None, query=self.query)
+        runtime.restore(
+            self.current,
+            lambda s: None,
+            query=self.query,
+            restart=self.restart,
+        )
         self.assertEqual(len(self.ips), count)
 
     def test_foreign_kernel_bond_member_blocks_restore(self):
-        runtime.setup(self.current, lambda s: None, query=self.query)
+        runtime.setup(
+            self.current,
+            lambda s: None,
+            query=self.query,
+            restart=self.restart,
+        )
         self.network["links"].append({"ifname": "x", "master": "bf-bond"})
         with self.assertRaisesRegex(ValueError, "Foreign attachment"):
-            runtime.restore(self.current, lambda s: None, query=self.query)
+            runtime.restore(
+                self.current,
+                lambda s: None,
+                query=self.query,
+                restart=self.restart,
+            )
         self.assertIsNotNone(self.kernel)
 
     def test_uncertain_commit_still_restores_whole_bond(self):
         self.failure = subprocess.TimeoutExpired("ovs-vsctl", 20)
         with self.assertRaises(subprocess.TimeoutExpired):
-            runtime.setup(self.current, lambda s: None, query=self.query)
+            runtime.setup(
+                self.current,
+                lambda s: None,
+                query=self.query,
+                restart=self.restart,
+            )
         self.assertTrue(self.current["restored"])
         self.assertEqual(self.db, BASE)
 
@@ -223,3 +261,28 @@ class BondTests(unittest.TestCase):
         for value in (True, 0, 4095):
             with self.assertRaises(ValueError):
                 runtime.validate(dict(bond_config(), vlan_id=value))
+
+    def test_create_bond_polls_until_infiniband_bond_device_appears(self):
+        root = Path(self.id())
+        checks = [
+            ["mlx5_0", "mlx5_1"],
+            ["mlx5_bond_0"],
+        ]
+        sleeps = []
+        with patch.object(Path, "is_dir", return_value=True), patch.object(
+            Path,
+            "iterdir",
+            side_effect=lambda: [root / n for n in checks.pop(0)],
+        ):
+            runtime.create_bond(
+                self.current,
+                lambda s: None,
+                self.query,
+                infiniband=root,
+                sleep=sleeps.append,
+                attempts=3,
+            )
+        self.assertEqual(sleeps, [1])
+        self.assertEqual(
+            self.current["kernel_bond"]["infiniband"], ["mlx5_bond_0"]
+        )
