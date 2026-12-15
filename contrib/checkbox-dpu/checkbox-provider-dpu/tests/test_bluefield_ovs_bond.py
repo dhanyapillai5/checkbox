@@ -5,6 +5,7 @@
 import copy
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -103,6 +104,9 @@ class BondTests(unittest.TestCase):
             patch.object(runtime.network, "change", side_effect=self.ip)
         )
         self.enterContext(patch.object(runtime.time, "sleep"))
+        infiniband = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (infiniband / "mlx5_bond_0").mkdir()
+        self.enterContext(patch.object(runtime, "INFINIBAND", infiniband))
         self.restarts = 0
         self.ips = []
         self.kernel = None
@@ -286,3 +290,64 @@ class BondTests(unittest.TestCase):
         self.assertEqual(
             self.current["kernel_bond"]["infiniband"], ["mlx5_bond_0"]
         )
+
+    def test_software_only_bond_fails_setup_and_restores(self):
+        (runtime.INFINIBAND / "mlx5_bond_0").rmdir()
+        for name in ("mlx5_0", "mlx5_1"):
+            (runtime.INFINIBAND / name).mkdir()
+        with self.assertRaisesRegex(ValueError, "Hardware LAG not active"):
+            runtime.setup(
+                self.current,
+                lambda s: None,
+                query=self.query,
+                restart=self.restart,
+            )
+        self.assertEqual(
+            self.current["kernel_bond"]["infiniband"], ["mlx5_0", "mlx5_1"]
+        )
+        self.assertNotIn("add-br", [c[0] for c in self.commands])
+        self.assertTrue(self.current["restored"])
+        self.assertIsNone(self.kernel)
+
+
+def mlxconfig(current, returncode=0):
+    stdout = (
+        "Configurations:      Default            Current"
+        "            Next Boot\n"
+        "*       LAG_RESOURCE_ALLOCATION     DEVICE_DEFAULT(0)     "
+        + current
+        + "     PRE_ALLOCATION(1)\n"
+    )
+    return lambda command, **kwargs: subprocess.CompletedProcess(
+        command, returncode, stdout, ""
+    )
+
+
+class LagResourceAllocationTests(unittest.TestCase):
+    def test_pre_allocation_is_accepted(self):
+        self.assertEqual(
+            runtime.lag_resource_allocation(
+                "0000:03:00.0", mlxconfig("PRE_ALLOCATION(1)")
+            ),
+            "PRE_ALLOCATION(1)",
+        )
+
+    def test_device_default_is_rejected_with_current_value(self):
+        with self.assertRaisesRegex(ValueError, r"DEVICE_DEFAULT\(0\)"):
+            runtime.lag_resource_allocation(
+                "0000:03:00.0", mlxconfig("DEVICE_DEFAULT(0)")
+            )
+
+    def test_unreadable_setting_is_rejected(self):
+        def missing(command, **kwargs):
+            raise FileNotFoundError("mlxconfig")
+
+        for run in (
+            mlxconfig("PRE_ALLOCATION(1)", returncode=1),
+            lambda command, **kwargs: subprocess.CompletedProcess(
+                command, 0, "", ""
+            ),
+            missing,
+        ):
+            with self.assertRaisesRegex(ValueError, "Cannot read"):
+                runtime.lag_resource_allocation("0000:03:00.0", run)

@@ -5,6 +5,7 @@
 
 import copy
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -600,7 +601,9 @@ class PhysicalOvsCaptureTests(unittest.TestCase):
         read_text = Path.read_text
 
         def read(path, *args, **kwargs):
-            if str(path) == "/proc/sys/net/ipv6/conf/p0/disable_ipv6":
+            if re.fullmatch(
+                r"/proc/sys/net/ipv6/conf/p[01]/disable_ipv6", str(path)
+            ):
                 return self.ipv6
             return read_text(path, *args, **kwargs)
 
@@ -698,6 +701,57 @@ class PhysicalOvsCaptureTests(unittest.TestCase):
         (self.net / "p0" / "device").symlink_to(self.root)
         with self.assertRaisesRegex(ValueError, "identity changed"):
             self.capture()
+
+    def test_bond_capture_requires_firmware_lag_allocation(self):
+        port = self.net / "p1"
+        port.mkdir()
+        device = self.root / "0000:03:00.1"
+        device.mkdir()
+        (port / "device").symlink_to(device)
+        (port / "phys_port_name").write_text("p1\n")
+        self.drivers["p1"] = {"driver": "mlx5_core"}
+        self.network["links"].append(
+            dict(
+                NETWORK["links"][0],
+                ifname="p1",
+                ifindex=3,
+                address="00:11:22:33:44:56",
+            )
+        )
+        self.network["addresses"].append(
+            {"ifname": "p1", "ifindex": 3, "addr_info": []}
+        )
+        config = copy.deepcopy(CONFIG)
+        config.update(
+            members=[
+                config.pop("member"),
+                {
+                    "name": "p1",
+                    "mac": "00:11:22:33:44:56",
+                    "pci": "0000:03:00.1",
+                },
+            ],
+            bond="bf-bond",
+            primary="p0",
+        )
+        with patch.object(
+            runtime,
+            "lag_resource_allocation",
+            return_value="PRE_ALLOCATION(1)",
+        ) as check:
+            captured = runtime.capture(config, self.net, lambda *a: self.route)
+        check.assert_called_once_with("0000:03:00.0")
+        self.assertEqual(
+            captured["lag_resource_allocation"], "PRE_ALLOCATION(1)"
+        )
+        with patch.object(
+            runtime,
+            "lag_resource_allocation",
+            side_effect=ValueError("LAG_RESOURCE_ALLOCATION=1"),
+        ):
+            with self.assertRaisesRegex(ValueError, "ALLOCATION=1"):
+                runtime.capture(config, self.net, lambda *a: self.route)
+        self.assertEqual(self.database, BASE)
 
 
 if __name__ == "__main__":

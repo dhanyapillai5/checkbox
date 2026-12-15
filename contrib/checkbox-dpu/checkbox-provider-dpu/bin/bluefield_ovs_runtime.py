@@ -194,6 +194,9 @@ def capture(config, net=Path("/sys/class/net"), query=trial.collect):
         state["ifindices"] = indices
         if (net / config["bond"]).exists():
             raise ValueError("OVS bond name already exists")
+        state["lag_resource_allocation"] = lag_resource_allocation(
+            config["members"][0]["pci"]
+        )
     else:
         state["ifindex"] = next(iter(indices.values()))
     if "representor" in config:
@@ -334,6 +337,41 @@ def references(value):
 
 
 BOND_UPDELAY_MS = 30000
+INFINIBAND = Path("/sys/class/infiniband")
+
+
+def lag_resource_allocation(pci, run=subprocess.run):
+    """Require the firmware LAG allocation that hardware LAG needs.
+
+    With the device default, firmware rejects the hash-mode LAG that the
+    kernel requests when both uplinks join a bond. Only read the setting:
+    changing it needs provisioning and a BlueField system reset.
+    """
+    try:
+        result = run(
+            ["mlxconfig", "-d", pci, "-e", "q", "LAG_RESOURCE_ALLOCATION"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ValueError(
+            "Cannot read firmware LAG_RESOURCE_ALLOCATION: " + str(error)
+        )
+    match = re.search(
+        r"^\*?\s*LAG_RESOURCE_ALLOCATION\s+\S+\s+(\S+)\s+\S+\s*$",
+        result.stdout,
+        re.MULTILINE,
+    )
+    if result.returncode or not match:
+        raise ValueError("Cannot read firmware LAG_RESOURCE_ALLOCATION")
+    current = match.group(1)
+    if not current.endswith("(1)"):
+        raise ValueError(
+            "Hardware LAG requires firmware LAG_RESOURCE_ALLOCATION=1 "
+            "(PRE_ALLOCATION); current value is " + current
+        )
+    return current
 
 
 def options(config, name):
@@ -373,11 +411,13 @@ def create_bond(
     state,
     persist,
     query,
-    infiniband=Path("/sys/class/infiniband"),
-    sleep=time.sleep,
+    infiniband=None,
+    sleep=None,
     attempts=15,
 ):
     """Create the kernel active-backup bond; journal each step first."""
+    infiniband = INFINIBAND if infiniband is None else infiniband
+    sleep = time.sleep if sleep is None else sleep
     config = state["config"]
     bond = config["bond"]
     state["kernel_bond"] = {"members": [], "restored": False}
@@ -446,6 +486,13 @@ def create_bond(
         sleep(1)
     state["kernel_bond"]["infiniband"] = devices
     persist(state)
+    # mlx5 registers a bond RDMA device only once firmware creates the
+    # hardware LAG; without it the bond is software-only.
+    if not any("bond" in name for name in devices):
+        raise ValueError(
+            "Hardware LAG not active: no mlx5 bond RDMA device; check "
+            "LAG_RESOURCE_ALLOCATION and the kernel log for CREATE_LAG"
+        )
 
 
 def delete_bond(state, persist, query):
